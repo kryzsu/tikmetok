@@ -112,7 +112,7 @@ Egy lecke egy JSON-objektum. Az oktatói oldalon szerkeszthető; a szerver menti
 ```
 
 - `x`, `y`: 0–100 közötti szám, a jelenet szélességének/magasságának százaléka.
-- Ikonok: `phone`, `server`, `database`, `queue`, `balancer`, `card`, `warehouse`, `truck`.
+- Ikonok: `phone`, `server`, `database`, `queue`, `balancer`, `card`, `warehouse`, `truck`, `file`, `image`, `container`, `laptop`.
 - A `video` és `captionsFile` mezőt a szerver tölti ki a feltöltés után, kézzel nem írható.
 - Piszkozat menthető jelenet vagy videó nélkül is; közzétenni csak úgy lehet, ha van valamelyik.
 - `quizEvery` (a kurzusban, most 3): ennyi lecke után jönnek a kvízek. A rosszul

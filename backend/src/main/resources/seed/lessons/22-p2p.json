@@ -1,0 +1,99 @@
+{
+  "title": "Peer-to-peer: no server at all",
+  "scene": {
+    "nodes": [
+      { "id": "a", "name": "Anna", "icon": "laptop", "x": 50, "y": 8 },
+      { "id": "b", "name": "Ben", "icon": "laptop", "x": 87, "y": 36 },
+      { "id": "c", "name": "Cili", "icon": "laptop", "x": 73, "y": 80, "value": "has notes.pdf" },
+      { "id": "d", "name": "Dani", "icon": "laptop", "x": 27, "y": 80 },
+      { "id": "e", "name": "Emma", "icon": "laptop", "x": 13, "y": 36 }
+    ],
+    "links": [["a", "b"], ["b", "c"], ["c", "d"], ["d", "e"], ["e", "a"]],
+    "steps": [
+      { "seconds": 7, "caption": "Five students share lecture notes without any server. Each laptop is a peer: client and server at the same time. Each knows only a few neighbours." },
+      { "seconds": 7, "caption": "Anna wants notes.pdf but doesn't know who has it. She asks her neighbours, with a hop limit (TTL) of 2.",
+        "messages": [{ "from": "a", "to": "b", "text": "who has notes? TTL 2" }, { "from": "a", "to": "e", "text": "who has notes? TTL 2" }],
+        "state": { "a": "highlight" } },
+      { "seconds": 6, "caption": "Ben and Emma don't have it. They pass the question on to their neighbours, with TTL 1.",
+        "messages": [{ "from": "b", "to": "c", "text": "who has? TTL 1" }, { "from": "e", "to": "d", "text": "who has? TTL 1" }] },
+      { "seconds": 6, "caption": "Cili has the file and tells Anna.",
+        "messages": [{ "from": "c", "to": "a", "text": "I have it" }],
+        "state": { "c": "highlight" } },
+      { "seconds": 6, "caption": "Anna downloads it straight from Cili's laptop. No server is involved.",
+        "messages": [{ "from": "c", "to": "a", "text": "notes.pdf" }],
+        "state": { "a": "ok", "c": "ok" }, "value": { "a": "has notes.pdf" } },
+      { "seconds": 7, "caption": "Now Anna serves the file too. Dani downloads one half from Anna and the other half from Cili, at the same time.",
+        "messages": [{ "from": "a", "to": "d", "text": "part 1" }, { "from": "c", "to": "d", "text": "part 2" }],
+        "value": { "d": "has notes.pdf" } },
+      { "seconds": 6, "caption": "Every new downloader becomes a new source. The more users, the more capacity: the opposite of a single server.",
+        "state": { "a": "highlight", "c": "highlight", "d": "highlight" } },
+      { "seconds": 6, "caption": "Cili closes her laptop. Peers come and go all the time, but the file is still available from Anna and Dani.",
+        "state": { "a": "ok", "c": "down", "d": "ok" }, "value": { "c": "" } },
+      { "seconds": 7, "caption": "Nobody controls the network, so peers can lie. Emma offers a fake file. Dani compares its hash with the known one and rejects it.",
+        "messages": [{ "from": "e", "to": "d", "text": "notes.pdf (fake)" }],
+        "state": { "e": "warn" }, "value": { "d": "hash wrong → rejected" } }
+    ]
+  },
+  "cards": [
+    { "type": "summary", "text": [
+      "In a **peer-to-peer (P2P)** system every node is equal: it uses the service and provides it.",
+      "",
+      "- No central server, so no single point of failure.",
+      "- Every new user adds capacity.",
+      "- But finding data, trusting peers and handling churn (peers leaving) are hard."
+    ] },
+    { "type": "explanation", "text": [
+      "**Finding data without a server:**",
+      "",
+      "- **Flooding** (unstructured): ask neighbours, who ask theirs, up to a hop limit. Simple, but creates a lot of traffic and may miss rare files beyond the limit.",
+      "- **Distributed hash table, DHT** (structured): every key belongs to a peer by a fixed rule, such as the closest ID. A lookup reaches it in about log₂(N) hops. BitTorrent's DHT and IPFS work like this.",
+      "",
+      "**Churn:** peers join and leave constantly. Data must be stored on several peers, and lookups must cope with dead neighbours.",
+      "",
+      "**Trust:** anyone can join. Content is checked by its hash, and some systems add reputation or signatures.",
+      "",
+      "**Reachability:** most home computers sit behind NAT and firewalls, so peers often can't connect to each other directly.",
+      "",
+      "**Where it is used:** BitTorrent, IPFS, blockchain networks, and software distribution inside companies."
+    ] },
+    { "type": "code", "title": "Flooding", "text": [
+      "onQuery(q, from):",
+      "    if q.id in seen: return          # drop duplicates",
+      "    seen.add(q.id)",
+      "    if hasFile(q.name):",
+      "        send(q.origin, HAVE(q.name)) # answer directly",
+      "    if q.ttl > 1:",
+      "        for n in neighbours - {from}:",
+      "            send(n, q with ttl - 1)",
+      "",
+      "onDownload(data, expectedHash):",
+      "    if sha256(data) != expectedHash: reject"
+    ] },
+    { "type": "term", "text": [
+      "**Peer:** a node that is both client and server.",
+      "",
+      "**Overlay network:** the logical network of peers and their neighbours, built on top of the internet.",
+      "",
+      "**TTL (hop limit):** how many more times a query may be forwarded.",
+      "",
+      "**Churn:** peers joining and leaving the network.",
+      "",
+      "**DHT:** distributed hash table; decides which peer stores which key."
+    ] },
+    { "type": "source", "text": [
+      "- Maarten van Steen, Andrew S. Tanenbaum: Distributed Systems, 4th ed., chapter 2 (Architectures).",
+      "- James Kurose, Keith Ross: Computer Networking, chapter 2 (Peer-to-peer file distribution).",
+      "- BitTorrent BEP 5: DHT Protocol."
+    ] }
+  ],
+  "quiz": {
+    "question": "Why does a popular file download faster in a P2P network than from a single server?",
+    "answers": [
+      "P2P uses a faster protocol",
+      "Every peer that has the file also uploads it, so capacity grows with the number of users",
+      "The files are compressed better"
+    ],
+    "correct": 2,
+    "explanation": "A server's capacity is fixed. In P2P each downloader becomes a source, so more users mean more upload capacity."
+  }
+}

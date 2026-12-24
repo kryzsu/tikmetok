@@ -1,0 +1,93 @@
+{
+  "title": "Kafka at-most-once: never twice, maybe never",
+  "scene": {
+    "nodes": [
+      { "id": "producer", "name": "Producer", "icon": "server", "x": 50, "y": 8, "value": "Orders" },
+      { "id": "broker", "name": "Kafka broker", "icon": "queue", "x": 50, "y": 42, "value": "log: 41" },
+      { "id": "consumer", "name": "Consumer", "icon": "server", "x": 50, "y": 76, "value": "Emails" },
+      { "id": "offsets", "name": "Committed offset", "icon": "database", "x": 15, "y": 76, "value": "next: 42" }
+    ],
+    "links": [["producer", "broker"], ["broker", "consumer"], ["consumer", "offsets"]],
+    "steps": [
+      { "seconds": 6, "caption": "The Orders service produces an event for every order. The Emails service consumes them. Each message in the log gets a number: its offset." },
+      { "seconds": 6, "caption": "Producer, acks=0: it sends order #42 and does not wait for any answer.",
+        "messages": [{ "from": "producer", "to": "broker", "text": "order #42" }],
+        "value": { "broker": "log: 41, 42" } },
+      { "seconds": 6, "caption": "It sends order #43 the same way. This one is lost on the network.",
+        "messages": [{ "from": "producer", "to": "broker", "text": "order #43", "lost": true }],
+        "state": { "broker": "ok" } },
+      { "seconds": 6, "caption": "No ack was expected, so nobody notices and nobody retries. Order #43 is gone for good.",
+        "state": { "producer": "warn" } },
+      { "seconds": 5, "caption": "Consumer side. The consumer asks for messages starting at its committed offset, 42.",
+        "messages": [{ "from": "consumer", "to": "broker", "text": "poll from 42" }],
+        "state": { "producer": "ok" } },
+      { "seconds": 5, "caption": "The broker returns order #42.",
+        "messages": [{ "from": "broker", "to": "consumer", "text": "order #42" }],
+        "value": { "consumer": "got #42" } },
+      { "seconds": 6, "caption": "At-most-once: commit first. The consumer saves offset 43 as \"next to read\" before it does any work.",
+        "messages": [{ "from": "consumer", "to": "offsets", "text": "commit 43" }],
+        "value": { "offsets": "next: 43" }, "state": { "offsets": "highlight" } },
+      { "seconds": 6, "caption": "Now it starts sending the email for #42 and crashes halfway.",
+        "state": { "consumer": "down", "offsets": "ok" }, "value": { "consumer": "" } },
+      { "seconds": 6, "caption": "After a restart it asks where to continue. The answer is 43.",
+        "messages": [{ "from": "consumer", "to": "offsets", "text": "where?" }, { "from": "offsets", "to": "consumer", "text": "43" }],
+        "state": { "consumer": "ok" } },
+      { "seconds": 6, "caption": "Order #42 is skipped: no email was ever sent. Every message is handled at most once, so some are handled zero times.",
+        "messages": [{ "from": "consumer", "to": "broker", "text": "poll from 43" }],
+        "state": { "consumer": "warn" }, "value": { "consumer": "#42 skipped" } }
+    ]
+  },
+  "cards": [
+    { "type": "summary", "text": [
+      "**At-most-once:** a message is processed once or not at all. Never twice.",
+      "",
+      "Both sides give up on retrying:",
+      "",
+      "- **Producer:** `acks=0`, no retries. A lost message is never resent.",
+      "- **Consumer:** commits the offset **before** processing. A crash after the commit skips the message."
+    ] },
+    { "type": "explanation", "text": [
+      "**Producer sequence:** send → (no ack) → next message. Fast, but the producer can't know whether the broker got it.",
+      "",
+      "**Consumer sequence:** poll → **commit offset** → process. The committed offset says \"next message to read\". Once it moves past a message, that message is considered done, whether it really was or not.",
+      "",
+      "**When is this fine?** When losing a little is cheaper than handling duplicates: metrics, logs, sensor readings, live position updates. The next value replaces the lost one anyway.",
+      "",
+      "**When is it not?** Payments, orders, emails a customer expects. Use at-least-once there.",
+      "",
+      "Careful with `enable.auto.commit=true`: offsets are committed on a timer, in the background, so you get neither guarantee cleanly. Choose the order yourself."
+    ] },
+    { "type": "code", "title": "Java", "text": [
+      "// Producer: fire and forget",
+      "props.put(\"acks\", \"0\");",
+      "props.put(\"retries\", 0);",
+      "producer.send(new ProducerRecord<>(\"orders\", id, event));",
+      "",
+      "// Consumer: commit first, then process",
+      "props.put(\"enable.auto.commit\", \"false\");",
+      "while (true) {",
+      "    var records = consumer.poll(Duration.ofSeconds(1));",
+      "    consumer.commitSync();        // 1. commit",
+      "    for (var r : records)",
+      "        sendEmail(r.value());     // 2. process",
+      "}"
+    ] },
+    { "type": "term", "text": [
+      "**Offset:** the position of a message in a partition of a Kafka topic: 0, 1, 2…",
+      "",
+      "**Committed offset:** the next offset a consumer group will read. Kafka stores it for the group, so a restarted consumer knows where to continue.",
+      "",
+      "**acks=0:** the producer does not wait for the broker to confirm the write."
+    ] },
+    { "type": "source", "text": [
+      "- Apache Kafka documentation: Design, Message Delivery Semantics.",
+      "- Apache Kafka documentation: Producer configs (acks, retries) and Consumer configs (enable.auto.commit)."
+    ] }
+  ],
+  "quiz": {
+    "question": "A consumer commits the offset, then crashes before processing the message. What happens to that message?",
+    "answers": ["It is processed again after the restart", "It is never processed", "Kafka puts it back automatically"],
+    "correct": 2,
+    "explanation": "The committed offset already points past it, so after the restart the consumer continues with the next one. That is at-most-once."
+  }
+}

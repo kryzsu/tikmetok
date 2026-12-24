@@ -1,0 +1,108 @@
+{
+  "title": "Autoscaling event-based services: follow the queue",
+  "scene": {
+    "nodes": [
+      { "id": "producer", "name": "Producer", "icon": "server", "x": 50, "y": 8, "value": "Orders" },
+      { "id": "queue", "name": "Message queue", "icon": "queue", "x": 50, "y": 34, "value": "waiting: 20" },
+      { "id": "scaler", "name": "Autoscaler", "icon": "server", "x": 85, "y": 34, "value": "100 per consumer" },
+      { "id": "a", "name": "Consumer A", "icon": "server", "x": 17, "y": 66 },
+      { "id": "b", "name": "Consumer B", "icon": "server", "x": 50, "y": 66, "state": "hidden" },
+      { "id": "c", "name": "Consumer C", "icon": "server", "x": 83, "y": 66, "state": "hidden" }
+    ],
+    "links": [["producer", "queue"], ["queue", "scaler"], ["queue", "a"], ["queue", "b"], ["queue", "c"]],
+    "steps": [
+      { "seconds": 6, "caption": "Orders puts events into a queue. One consumer processes them. The autoscaler watches how many messages are waiting.",
+        "messages": [{ "from": "queue", "to": "a", "text": "order" }] },
+      { "seconds": 6, "caption": "A sale starts. Messages arrive faster than A can handle them, and the queue grows.",
+        "messages": [{ "from": "producer", "to": "queue", "text": "many orders" }],
+        "state": { "queue": "warn" }, "value": { "queue": "waiting: 300" } },
+      { "seconds": 6, "caption": "Notice: A's CPU is not the signal. A works at a steady pace. What grows is the backlog.",
+        "messages": [{ "from": "queue", "to": "a", "text": "order" }],
+        "value": { "a": "busy, steady", "queue": "waiting: 300" } },
+      { "seconds": 6, "caption": "Measure: the autoscaler asks the queue how many messages are waiting. (In Kafka: the consumer lag.)",
+        "messages": [{ "from": "scaler", "to": "queue", "text": "how many?" }, { "from": "queue", "to": "scaler", "text": "300" }],
+        "value": { "scaler": "300 ÷ 100 = 3" } },
+      { "seconds": 6, "caption": "Decide and act: 300 waiting ÷ 100 per consumer = 3 consumers. It starts B and C.",
+        "messages": [{ "from": "scaler", "to": "b", "text": "start" }, { "from": "scaler", "to": "c", "text": "start" }],
+        "state": { "b": "highlight", "c": "highlight" } },
+      { "seconds": 6, "caption": "The new consumers join and share the work. In Kafka, each one gets some of the topic's partitions.",
+        "messages": [{ "from": "queue", "to": "a", "text": "p0" }, { "from": "queue", "to": "b", "text": "p1" }, { "from": "queue", "to": "c", "text": "p2" }],
+        "state": { "b": "ok", "c": "ok" }, "value": { "a": "", "queue": "waiting: 120" } },
+      { "seconds": 5, "caption": "Three consumers drain the backlog. Nothing was lost meanwhile: the messages simply waited.",
+        "messages": [{ "from": "queue", "to": "a", "text": "order" }, { "from": "queue", "to": "b", "text": "order" }, { "from": "queue", "to": "c", "text": "order" }],
+        "state": { "queue": "ok" }, "value": { "queue": "waiting: 0" } },
+      { "seconds": 6, "caption": "The sale is over and the queue stays empty. The autoscaler stops B and C after they finish and commit their current message.",
+        "messages": [{ "from": "scaler", "to": "b", "text": "stop" }, { "from": "scaler", "to": "c", "text": "stop" }],
+        "state": { "b": "hidden", "c": "hidden" }, "value": { "scaler": "0 waiting" } },
+      { "seconds": 6, "caption": "At night nothing arrives at all. Unlike an HTTP service, it can scale to zero: no consumer runs, nothing is lost.",
+        "state": { "a": "hidden" }, "value": { "scaler": "0 consumers" } },
+      { "seconds": 7, "caption": "A new order arrives and waits in the queue. The autoscaler sees it and starts a consumer, which processes it a little later.",
+        "messages": [{ "from": "producer", "to": "queue", "text": "order" }, { "from": "scaler", "to": "a", "text": "start" }],
+        "state": { "a": "highlight" }, "value": { "queue": "waiting: 1", "scaler": "1 consumer" } }
+    ]
+  },
+  "cards": [
+    { "type": "summary", "text": [
+      "**Event-based services** (queue or Kafka consumers) are scaled by the **number of messages waiting**, not by the consumers' CPU.",
+      "",
+      "- Many messages waiting → start more consumers.",
+      "- Queue empty → stop consumers, even all of them (**scale to zero**).",
+      "",
+      "The queue is a buffer: during a spike, messages wait instead of being lost."
+    ] },
+    { "type": "explanation", "text": [
+      "**Why not CPU?** A consumer takes the next message when it is done with the previous one. It works at a steady pace whether 10 or 10,000 messages are waiting, so its CPU hardly changes. The backlog shows the real demand.",
+      "",
+      "**The formula:** `desired = ceil(waiting ÷ messages per consumer)`, between a minimum and a maximum.",
+      "",
+      "**Kafka specifics:**",
+      "",
+      "- The signal is the **consumer lag**: the newest offset minus the committed offset, summed over partitions.",
+      "- A partition is read by only one consumer of a group, so **the number of partitions is the upper limit**. With 3 partitions a fourth consumer sits idle.",
+      "- Adding or removing a consumer triggers a **rebalance**: partitions are reassigned and consumption pauses briefly. Don't scale too often.",
+      "- Before stopping, a consumer should finish its message and commit the offset, or the next one processes it again (at-least-once).",
+      "",
+      "**Compared to HTTP:** a user waits for an HTTP response, so a web service needs headroom and a warm minimum. A queue can wait, so consumers can start late, run at full load, and scale to zero."
+    ] },
+    { "type": "code", "title": "OpenShift", "text": [
+      "# Needs the Custom Metrics Autoscaler Operator (based on KEDA)",
+      "apiVersion: keda.sh/v1alpha1",
+      "kind: ScaledObject",
+      "metadata:",
+      "  name: email-consumer",
+      "spec:",
+      "  scaleTargetRef:",
+      "    name: email-consumer     # the Deployment",
+      "  minReplicaCount: 0          # scale to zero",
+      "  maxReplicaCount: 12         # = number of partitions",
+      "  cooldownPeriod: 300",
+      "  triggers:",
+      "    - type: kafka",
+      "      metadata:",
+      "        bootstrapServers: kafka:9092",
+      "        consumerGroup: emails",
+      "        topic: orders",
+      "        lagThreshold: \"100\"   # messages per consumer"
+    ] },
+    { "type": "term", "text": [
+      "**Backlog / queue length:** the number of messages waiting to be processed.",
+      "",
+      "**Consumer lag:** in Kafka, how far a consumer group is behind the newest message.",
+      "",
+      "**Scale to zero:** running no consumers at all while there is no work, and starting one when a message arrives.",
+      "",
+      "**Rebalance:** Kafka reassigning partitions among the consumers of a group when one joins or leaves."
+    ] },
+    { "type": "source", "text": [
+      "- Red Hat OpenShift documentation: Custom Metrics Autoscaler Operator, Kafka trigger.",
+      "- KEDA documentation: Apache Kafka scaler.",
+      "- Apache Kafka documentation: Consumer groups and partition assignment."
+    ] }
+  ],
+  "quiz": {
+    "question": "A Kafka topic has 4 partitions and 2,000 messages waiting. The autoscaler allows 100 messages per consumer. How many consumers are actually useful?",
+    "answers": ["20", "4", "2"],
+    "correct": 2,
+    "explanation": "The formula says 20, but one partition is read by only one consumer of the group. With 4 partitions, consumers beyond 4 sit idle. Set the maximum to the partition count."
+  }
+}

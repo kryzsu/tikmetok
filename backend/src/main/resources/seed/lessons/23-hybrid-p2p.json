@@ -1,0 +1,106 @@
+{
+  "title": "Hybrid P2P: a server to meet, peers to talk",
+  "scene": {
+    "nodes": [
+      { "id": "server", "name": "Signaling server", "icon": "server", "x": 50, "y": 10 },
+      { "id": "relay", "name": "TURN relay", "icon": "server", "x": 50, "y": 50, "state": "hidden" },
+      { "id": "dentist", "name": "Dentist", "icon": "laptop", "x": 15, "y": 76 },
+      { "id": "patient", "name": "Patient", "icon": "phone", "x": 85, "y": 76 }
+    ],
+    "links": [["server", "dentist"], ["server", "patient"], ["dentist", "patient"], ["dentist", "relay"], ["patient", "relay"]],
+    "steps": [
+      { "seconds": 7, "caption": "The dental practice offers video consultations. Pure P2P has a problem: how do two peers find each other? Hybrid P2P adds a central server just for that.",
+        "linkState": { "dentist-patient": "hidden" } },
+      { "seconds": 6, "caption": "Both sides connect to the signaling server and say they are online.",
+        "messages": [{ "from": "dentist", "to": "server", "text": "online" }, { "from": "patient", "to": "server", "text": "online" }],
+        "value": { "server": "online: 2" } },
+      { "seconds": 6, "caption": "The patient starts the call. The server receives an offer: which video formats the phone supports and how to reach it.",
+        "messages": [{ "from": "patient", "to": "server", "text": "call dentist + offer" }] },
+      { "seconds": 5, "caption": "The server only forwards it to the dentist.",
+        "messages": [{ "from": "server", "to": "dentist", "text": "offer" }] },
+      { "seconds": 5, "caption": "The dentist accepts and sends an answer back through the server.",
+        "messages": [{ "from": "dentist", "to": "server", "text": "answer" }] },
+      { "seconds": 6, "caption": "The patient gets the answer. Both now know each other's addresses.",
+        "messages": [{ "from": "server", "to": "patient", "text": "answer" }] },
+      { "seconds": 7, "caption": "From here the video flows directly between the two, encrypted. The server carries no video at all: cheap to run, short delay.",
+        "messages": [{ "from": "dentist", "to": "patient", "text": "video" }, { "from": "patient", "to": "dentist", "text": "video" }],
+        "linkState": { "dentist-patient": "" }, "state": { "dentist": "highlight", "patient": "highlight" }, "value": { "server": "no media" } },
+      { "seconds": 7, "caption": "The signaling server crashes. The call goes on, because it doesn't need the server. But nobody can start a new call until it is back.",
+        "state": { "server": "down", "dentist": "ok", "patient": "ok" }, "value": { "server": "" } },
+      { "seconds": 7, "caption": "Another patient is behind a strict company firewall. A direct connection is impossible.",
+        "state": { "server": "ok" }, "linkState": { "dentist-patient": "broken" } },
+      { "seconds": 7, "caption": "Fallback: both send their video through a TURN relay server. It works everywhere, but now a server carries the traffic again.",
+        "messages": [{ "from": "patient", "to": "relay", "text": "video" }, { "from": "dentist", "to": "relay", "text": "video" }],
+        "state": { "relay": "warn" } }
+    ]
+  },
+  "cards": [
+    { "type": "summary", "text": [
+      "**Hybrid P2P** combines both worlds:",
+      "",
+      "- A **central server** for the small, hard parts: who is online, finding each other, starting the session.",
+      "- **Direct peer-to-peer** connections for the heavy part: the data itself.",
+      "",
+      "The server stays cheap and simple. The data takes the shortest path."
+    ] },
+    { "type": "explanation", "text": [
+      "**Three styles compared:**",
+      "",
+      "- **Client–server:** everything goes through the server. Simple to control, but the server carries all traffic.",
+      "- **Pure P2P:** no server. No single point of failure, but finding peers and trusting them is hard.",
+      "- **Hybrid P2P:** the server helps peers meet; data flows between peers.",
+      "",
+      "**Examples:**",
+      "",
+      "- **WebRTC** one-to-one video calls: signaling server, then direct media. Group calls usually go through a media server instead, because each peer can't send its video to everyone.",
+      "- **BitTorrent with a tracker:** the tracker lists who has a file; the pieces come from peers.",
+      "- **Napster** (1999): a central index of who had which song; the files moved between users. The central index was also why it could be shut down.",
+      "",
+      "**Getting through NAT:** a STUN server tells a peer its public address. If both sides are behind strict firewalls, a TURN server relays the traffic. Then it is client–server again, and someone pays for the bandwidth.",
+      "",
+      "**The central part is still a single point of failure** for starting new sessions, so in production it runs on several machines."
+    ] },
+    { "type": "code", "title": "WebRTC", "text": [
+      "const pc = new RTCPeerConnection({ iceServers: [",
+      "  { urls: \"stun:stun.example.org\" },",
+      "  { urls: \"turn:turn.example.org\", username, credential }",
+      "]});",
+      "stream.getTracks().forEach(t => pc.addTrack(t, stream));",
+      "",
+      "// the offer goes through the signaling server",
+      "await pc.setLocalDescription(await pc.createOffer());",
+      "signaling.send({ offer: pc.localDescription });",
+      "",
+      "signaling.onmessage = async ({ answer, candidate }) => {",
+      "  if (answer) await pc.setRemoteDescription(answer);",
+      "  if (candidate) await pc.addIceCandidate(candidate);",
+      "};",
+      "pc.onicecandidate = e => e.candidate && signaling.send({ candidate: e.candidate });",
+      "// from now on, video flows peer to peer"
+    ] },
+    { "type": "term", "text": [
+      "**Signaling:** exchanging the information needed to set up a connection, such as offers, answers and addresses.",
+      "",
+      "**STUN:** a server that tells a peer which public address it has.",
+      "",
+      "**TURN:** a relay server for when peers can't connect directly.",
+      "",
+      "**Tracker / index server:** a central list of which peer has which data."
+    ] },
+    { "type": "source", "text": [
+      "- MDN Web Docs: WebRTC API, Signaling and video calling.",
+      "- RFC 8445: Interactive Connectivity Establishment (ICE).",
+      "- Maarten van Steen, Andrew S. Tanenbaum: Distributed Systems, 4th ed., chapter 2 (hybrid architectures)."
+    ] }
+  ],
+  "quiz": {
+    "question": "During a WebRTC video call, the signaling server crashes. What happens?",
+    "answers": [
+      "The call drops at once",
+      "The call continues, but new calls can't be started until the server is back",
+      "The video is routed through another peer"
+    ],
+    "correct": 2,
+    "explanation": "The server was only needed to set up the call. The video already flows directly between the two peers."
+  }
+}

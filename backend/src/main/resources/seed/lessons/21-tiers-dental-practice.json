@@ -1,0 +1,116 @@
+{
+  "title": "Dental practice goes online: one tier to three",
+  "scene": {
+    "nodes": [
+      { "id": "patient", "name": "Patient's phone", "icon": "phone", "x": 20, "y": 8 },
+      { "id": "reception", "name": "Reception PC", "icon": "laptop", "x": 80, "y": 8, "value": "program + data" },
+      { "id": "app", "name": "Booking service", "icon": "server", "x": 50, "y": 42, "state": "hidden" },
+      { "id": "sms", "name": "SMS service", "icon": "server", "x": 87, "y": 42, "state": "hidden" },
+      { "id": "db", "name": "Database", "icon": "database", "x": 50, "y": 76, "state": "hidden" }
+    ],
+    "links": [["reception", "db"], ["patient", "db"], ["patient", "app"], ["reception", "app"], ["app", "db"], ["app", "sms"]],
+    "steps": [
+      { "seconds": 7, "caption": "A small dental practice keeps its appointments in a program on the reception PC. Screens, rules and data all on one machine: one tier.",
+        "state": { "reception": "highlight" } },
+      { "seconds": 6, "caption": "Patients want to book at night, from their phones. A program on the reception PC can't be reached from outside.",
+        "messages": [{ "from": "patient", "to": "reception", "text": "book a visit?", "lost": true }],
+        "state": { "reception": "ok" }, "linkState": { "patient-db": "hidden" } },
+      { "seconds": 7, "caption": "First step: the data moves to a database server, and the reception program talks to it directly. Two tiers: client and database.",
+        "messages": [{ "from": "reception", "to": "db", "text": "SELECT appointments" }],
+        "state": { "db": "ok" }, "value": { "reception": "program", "db": "appointments" } },
+      { "seconds": 7, "caption": "Should the patients' app connect to the database directly too? Then every phone would hold the database password and could read every patient's records.",
+        "messages": [{ "from": "patient", "to": "db", "text": "SELECT * FROM patient" }],
+        "linkState": { "patient-db": "" }, "state": { "db": "warn", "patient": "warn" } },
+      { "seconds": 7, "caption": "So a middle tier is added: the booking service. It holds the rules: opening hours, 30-minute slots, no double booking.",
+        "linkState": { "patient-db": "hidden", "reception-db": "hidden" },
+        "state": { "app": "highlight", "db": "ok", "patient": "ok" }, "value": { "app": "the rules" } },
+      { "seconds": 6, "caption": "The patient's phone only shows the screens and sends a request to the booking service.",
+        "messages": [{ "from": "patient", "to": "app", "text": "book Tue 10:00" }],
+        "state": { "app": "ok" } },
+      { "seconds": 6, "caption": "The booking service checks the rules: Tuesday 10:00 is within opening hours. Then it asks the database.",
+        "messages": [{ "from": "app", "to": "db", "text": "slot free? save" }] },
+      { "seconds": 5, "caption": "The slot was free, and the database has saved the booking.",
+        "messages": [{ "from": "db", "to": "app", "text": "saved" }],
+        "value": { "db": "Tue 10:00 booked" } },
+      { "seconds": 6, "caption": "The reception sees the new appointment at once: it uses the same service and the same rules.",
+        "messages": [{ "from": "app", "to": "reception", "text": "new: Tue 10:00" }],
+        "state": { "reception": "highlight" } },
+      { "seconds": 7, "caption": "Three tiers, each with its own job: presentation shows, application decides, data stores. Only the booking service may reach the database.",
+        "state": { "reception": "ok" },
+        "value": { "patient": "presentation", "reception": "presentation", "app": "application", "db": "data (internal)" } },
+      { "seconds": 6, "caption": "The day before each visit, the booking service sends a reminder through an external SMS service: one more tier behind it.",
+        "messages": [{ "from": "app", "to": "sms", "text": "remind: Tue 10:00" }],
+        "state": { "sms": "ok" } },
+      { "seconds": 7, "caption": "Each tier can now change on its own: a new mobile app, a second booking server in busy weeks, a bigger database, without touching the others.",
+        "state": { "app": "highlight" }, "value": { "app": "2 instances" } }
+    ]
+  },
+  "cards": [
+    { "type": "summary", "text": [
+      "A **three-tier** application splits into:",
+      "",
+      "- **Presentation tier:** what users see. Browser, mobile app, reception screen.",
+      "- **Application tier:** the rules. Here: the booking service.",
+      "- **Data tier:** where data is stored. The database.",
+      "",
+      "Each tier talks only to its neighbour. Users never reach the database directly."
+    ] },
+    { "type": "explanation", "text": [
+      "**The steps the practice went through:**",
+      "",
+      "- **One tier:** everything on one machine. Simple, but nobody else can use it.",
+      "- **Two tiers (client–server):** the clients talk to the database directly. Fine for a few trusted PCs in one office. Over the internet it is dangerous: every client needs database credentials, and the rules have to be copied into every client.",
+      "- **Three tiers:** the rules live in one place, the application tier. Clients get only what the service allows.",
+      "- **N tiers:** more tiers behind the application, such as the SMS service, a payment provider or a cache.",
+      "",
+      "**Why bother?**",
+      "",
+      "- **Security:** the database sits in an internal network; only the application tier may connect.",
+      "- **One set of rules:** web, mobile and reception all behave the same.",
+      "- **Independent change and scaling:** add a mobile app or more booking servers without touching the database.",
+      "",
+      "**The price:** every tier boundary is a network call. Calls can be slow or fail, which is what the rest of this course is about.",
+      "",
+      "**Tier vs layer:** layers are how code is organised (UI, logic, data access). Tiers are where it runs. Three layers can run on one machine; three tiers run on separate ones."
+    ] },
+    { "type": "code", "title": "Flow", "text": [
+      "// presentation tier: the patient's phone",
+      "POST /api/appointments",
+      "{ \"start\": \"2027-01-12T10:00\" }",
+      "",
+      "// application tier: the booking service checks the rules",
+      "if (!openingHours.contains(start)) return 400;",
+      "",
+      "// data tier: the database keeps it consistent",
+      "INSERT INTO appointment (start, patient_id)",
+      "VALUES ('2027-01-12 10:00', 42)",
+      "ON CONFLICT (start) DO NOTHING;",
+      "-- 0 rows: someone was faster, return 409 Conflict"
+    ] },
+    { "type": "term", "text": [
+      "**Tier:** a part of the system that runs separately, usually on its own machines, and talks to the others over the network.",
+      "",
+      "**Presentation tier:** the user interface.",
+      "",
+      "**Application (business) tier:** the business rules and processes.",
+      "",
+      "**Data tier:** databases and storage.",
+      "",
+      "**Client–server:** the two-tier model, where clients talk directly to a shared server, often a database."
+    ] },
+    { "type": "source", "text": [
+      "- Microsoft Azure Architecture Center: N-tier architecture style.",
+      "- Martin Fowler: Patterns of Enterprise Application Architecture, chapter 1 (Layering), Addison-Wesley, 2002."
+    ] }
+  ],
+  "quiz": {
+    "question": "Why shouldn't the patients' booking app connect directly to the database?",
+    "answers": [
+      "Databases can't handle phones",
+      "Every app would need the database password and could bypass the booking rules",
+      "It would be slower than going through a service"
+    ],
+    "correct": 2,
+    "explanation": "Anyone could extract the password from the app and read or change all records. The application tier keeps the rules and the credentials in one place."
+  }
+}

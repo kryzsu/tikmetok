@@ -1,0 +1,99 @@
+{
+  "title": "Docker layers: why the order in a Dockerfile matters",
+  "scene": {
+    "nodes": [
+      { "id": "app", "name": "App code", "icon": "database", "x": 25, "y": 18, "state": "hidden" },
+      { "id": "deps", "name": "Dependencies", "icon": "database", "x": 25, "y": 44, "state": "hidden" },
+      { "id": "base", "name": "Base: Java 21", "icon": "database", "x": 25, "y": 70, "state": "hidden" },
+      { "id": "registry", "name": "Registry", "icon": "warehouse", "x": 80, "y": 30 },
+      { "id": "server", "name": "Prod server", "icon": "server", "x": 80, "y": 70 }
+    ],
+    "links": [["base", "deps"], ["deps", "app"], ["registry", "server"]],
+    "steps": [
+      { "seconds": 6, "caption": "An image is a stack of read-only layers. The first line of the Dockerfile, FROM, gives the base layer.",
+        "state": { "base": "highlight" }, "value": { "base": "180 MB" } },
+      { "seconds": 5, "caption": "Copying pom.xml and downloading the libraries adds a second layer.",
+        "state": { "base": "ok", "deps": "highlight" }, "value": { "deps": "80 MB" } },
+      { "seconds": 5, "caption": "Copying the source and building the app adds a thin layer on top.",
+        "state": { "deps": "ok", "app": "highlight" }, "value": { "app": "3 MB" } },
+      { "seconds": 6, "caption": "The first push sends every layer to the registry.",
+        "messages": [{ "from": "base", "to": "registry", "text": "180 MB" }, { "from": "deps", "to": "registry", "text": "80 MB" }, { "from": "app", "to": "registry", "text": "3 MB" }],
+        "state": { "app": "ok" }, "value": { "registry": "shop:1.0" } },
+      { "seconds": 7, "caption": "You change one line of code and build again. The lower layers' inputs did not change, so Docker reuses them from its cache.",
+        "state": { "app": "highlight" }, "value": { "base": "cached", "deps": "cached", "app": "rebuilt 3 MB" } },
+      { "seconds": 6, "caption": "Push and pull now move only 3 MB. The registry and the server already have the lower layers.",
+        "messages": [{ "from": "app", "to": "registry", "text": "3 MB" }, { "from": "registry", "to": "server", "text": "3 MB" }],
+        "state": { "app": "ok" }, "value": { "registry": "shop:1.1", "server": "shop:1.1" } },
+      { "seconds": 7, "caption": "But with the wrong order, copying all code before downloading libraries, any code change invalidates the layers above it. 80 MB again, every build.",
+        "state": { "deps": "warn" }, "value": { "deps": "rebuilt 80 MB" } },
+      { "seconds": 6, "caption": "Rule: what changes rarely goes at the bottom, what changes often goes at the top.",
+        "state": { "deps": "ok" }, "value": { "deps": "cached" } },
+      { "seconds": 6, "caption": "Containers share the read-only layers. Three containers on one server store the layers once, and each adds only a thin writable layer.",
+        "value": { "server": "3 containers" }, "state": { "server": "highlight" } }
+    ]
+  },
+  "cards": [
+    { "type": "summary", "text": [
+      "Every Dockerfile instruction that changes files creates a **layer**. An image is a stack of them.",
+      "",
+      "- When rebuilding, Docker **reuses** a layer if its instruction and inputs did not change.",
+      "- Once one layer changes, **every layer above it** is rebuilt.",
+      "- Push and pull transfer only the layers the other side doesn't have.",
+      "",
+      "So: rarely changing things at the bottom, often changing things at the top."
+    ] },
+    { "type": "explanation", "text": [
+      "**Why it matters with many servers:** every deploy pulls the image to every machine. 3 MB instead of 260 MB per server makes deploys and autoscaling fast. A new node can start in seconds, not minutes.",
+      "",
+      "**Multi-stage builds:** the build needs Maven and a JDK, the running app only needs a JRE. The first stage builds, the second copies only the jar. Build tools never ship to production, and the image is smaller and safer.",
+      "",
+      "**Other tips:**",
+      "",
+      "- Use a `.dockerignore` file, so `target/` or `.git/` don't break the cache or end up in the image.",
+      "- Clean up in the same `RUN` line (`apt-get install … && rm -rf /var/lib/apt/lists/*`). A file deleted in a later layer still takes space in the earlier one.",
+      "- Pin base image versions (`eclipse-temurin:21-jre`), so builds are repeatable."
+    ] },
+    { "type": "code", "title": "Dockerfile", "text": [
+      "# Stage 1: build (this course's own Dockerfile)",
+      "FROM maven:3.9-eclipse-temurin-21 AS build",
+      "WORKDIR /src",
+      "# changes rarely: cached in most builds",
+      "COPY pom.xml .",
+      "RUN mvn -q dependency:go-offline",
+      "# changes often: only this part is rebuilt",
+      "COPY src src",
+      "RUN mvn -q package -DskipTests",
+      "",
+      "# Stage 2: run, only the JRE and the jar",
+      "FROM eclipse-temurin:21-jre",
+      "WORKDIR /app",
+      "COPY --from=build /src/target/tikmetok-*.jar app.jar",
+      "ENTRYPOINT [\"java\", \"-jar\", \"app.jar\"]",
+      "",
+      "# Wrong order: any code change re-downloads all libraries",
+      "# COPY . .",
+      "# RUN mvn package"
+    ] },
+    { "type": "term", "text": [
+      "**Layer:** a read-only set of file changes made by one Dockerfile instruction.",
+      "",
+      "**Build cache:** layers kept from earlier builds, reused when the instruction and its inputs are unchanged.",
+      "",
+      "**Multi-stage build:** a Dockerfile with several FROM lines; the final image copies only what it needs from earlier stages."
+    ] },
+    { "type": "source", "text": [
+      "- Docker documentation: Build cache, Optimizing builds with cache management.",
+      "- Docker documentation: Multi-stage builds."
+    ] }
+  ],
+  "quiz": {
+    "question": "A Dockerfile has COPY . . and then RUN mvn package. Why is every build slow, even after a one-line change?",
+    "answers": [
+      "Docker never caches Maven",
+      "Any file change invalidates the COPY layer and everything after it, so all libraries are downloaded again",
+      "The base image is downloaded every time"
+    ],
+    "correct": 2,
+    "explanation": "Copy pom.xml first and download dependencies in their own layer. Then only the code layer is rebuilt."
+  }
+}

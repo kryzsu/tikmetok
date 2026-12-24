@@ -1,0 +1,96 @@
+{
+  "title": "Docker: build once, run anywhere",
+  "scene": {
+    "nodes": [
+      { "id": "dev", "name": "Developer", "icon": "server", "x": 50, "y": 8, "value": "Dockerfile + code" },
+      { "id": "registry", "name": "Registry", "icon": "warehouse", "x": 50, "y": 36, "state": "hidden" },
+      { "id": "test", "name": "Test server", "icon": "server", "x": 17, "y": 68 },
+      { "id": "p1", "name": "Prod 1", "icon": "server", "x": 50, "y": 68 },
+      { "id": "p2", "name": "Prod 2", "icon": "server", "x": 83, "y": 68 }
+    ],
+    "links": [["dev", "test"], ["dev", "registry"], ["registry", "test"], ["registry", "p1"], ["registry", "p2"]],
+    "steps": [
+      { "seconds": 6, "caption": "Without containers: the developer copies app.jar to the test server and hopes it has the right Java version. It doesn't.",
+        "messages": [{ "from": "dev", "to": "test", "text": "app.jar" }],
+        "state": { "test": "warn" }, "value": { "test": "has Java 17 ✗" } },
+      { "seconds": 6, "caption": "docker build packs the app together with everything it needs, such as OS libraries and Java 21, into one image.",
+        "linkState": { "dev-test": "hidden" }, "state": { "dev": "highlight", "test": "ok", "registry": "ok" },
+        "value": { "dev": "image shop:1.4", "test": "" } },
+      { "seconds": 5, "caption": "docker push uploads the image to a registry, a shared store for images.",
+        "messages": [{ "from": "dev", "to": "registry", "text": "push shop:1.4" }],
+        "state": { "dev": "ok" }, "value": { "registry": "shop:1.4" } },
+      { "seconds": 6, "caption": "Every server pulls exactly the same image. Test and production now run the same bytes.",
+        "messages": [{ "from": "registry", "to": "test", "text": "shop:1.4" }, { "from": "registry", "to": "p1", "text": "shop:1.4" }, { "from": "registry", "to": "p2", "text": "shop:1.4" }],
+        "value": { "test": "shop:1.4", "p1": "shop:1.4", "p2": "shop:1.4" } },
+      { "seconds": 6, "caption": "docker run starts a container from the image: a normal process, isolated from the rest of the machine.",
+        "state": { "test": "highlight", "p1": "highlight", "p2": "highlight" },
+        "value": { "test": "1 container", "p1": "1 container", "p2": "1 container" } },
+      { "seconds": 6, "caption": "One image, many containers. Prod 1 runs two copies, each with its own process, files and network.",
+        "state": { "test": "ok", "p1": "ok", "p2": "ok" }, "value": { "p1": "2 containers" } },
+      { "seconds": 5, "caption": "A container on Prod 2 crashes.",
+        "state": { "p2": "down" }, "value": { "p2": "crashed" } },
+      { "seconds": 6, "caption": "Nobody repairs it by hand. A new container starts from the same image in seconds, in a known state.",
+        "state": { "p2": "ok" }, "value": { "p2": "new container" } },
+      { "seconds": 7, "caption": "A new version means a new image, shop:1.5. Servers replace their containers. Rolling back means running shop:1.4 again.",
+        "messages": [{ "from": "dev", "to": "registry", "text": "push shop:1.5" }],
+        "value": { "dev": "image shop:1.5", "registry": "shop:1.4, 1.5" } }
+    ]
+  },
+  "cards": [
+    { "type": "summary", "text": [
+      "An **image** is a read-only package: the app plus everything it needs to run.",
+      "",
+      "A **container** is a running instance of an image.",
+      "",
+      "Build the image once, push it to a **registry**, and every server runs exactly the same thing."
+    ] },
+    { "type": "explanation", "text": [
+      "**Why this matters for distributed systems:** with many servers, \"it works on my machine\" becomes \"it works on 3 of our 20 machines\". An image removes the differences between them.",
+      "",
+      "**Image vs container** is like class vs object: one image, as many containers as you like. Each container has its own process, file system and network address.",
+      "",
+      "**Containers are disposable.** Don't fix or update a running container. Build a new image and replace the container. Then every server stays identical, and a rollback is just running the previous tag.",
+      "",
+      "**Container vs virtual machine:** a VM runs a whole operating system on virtual hardware. A container shares the host's kernel and only isolates the process, so it starts in milliseconds and uses far less memory.",
+      "",
+      "**Tags:** `shop:1.4` names a version. Avoid deploying `latest`, because you can't tell which version is running."
+    ] },
+    { "type": "code", "title": "Shell", "text": [
+      "# build an image from the Dockerfile in this folder",
+      "docker build -t registry.example.com/shop:1.4 .",
+      "",
+      "# upload it to the registry",
+      "docker push registry.example.com/shop:1.4",
+      "",
+      "# on every server: download and start a container",
+      "docker pull registry.example.com/shop:1.4",
+      "docker run -d --name shop -p 8080:8080 registry.example.com/shop:1.4",
+      "",
+      "docker ps          # running containers",
+      "docker images      # images on this machine"
+    ] },
+    { "type": "term", "text": [
+      "**Image:** a read-only template with the app, its runtime and libraries.",
+      "",
+      "**Container:** a running, isolated process created from an image.",
+      "",
+      "**Registry:** a server that stores images, such as Docker Hub, Quay or the OpenShift internal registry.",
+      "",
+      "**Tag:** a name for one version of an image, such as `shop:1.4`."
+    ] },
+    { "type": "source", "text": [
+      "- Docker documentation: Get started, What is an image? What is a container?",
+      "- Docker documentation: docker build, docker push, docker run reference."
+    ] }
+  ],
+  "quiz": {
+    "question": "A bug was fixed directly inside a running production container. What is wrong with this?",
+    "answers": [
+      "Nothing, it is the fastest fix",
+      "The fix is lost when the container is replaced, and servers differ from each other",
+      "Containers can't be changed at all"
+    ],
+    "correct": 2,
+    "explanation": "Containers are replaced all the time, from the image. The fix belongs in a new image version, so every server runs it."
+  }
+}

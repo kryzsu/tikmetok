@@ -1,68 +1,77 @@
 {
-  "title": "Load balancer: how it picks a server",
+  "title": "Load balancer: from one server to many",
   "scene": {
     "nodes": [
       { "id": "users", "name": "Customers", "icon": "phone", "x": 50, "y": 10 },
-      { "id": "lb", "name": "Load balancer", "icon": "balancer", "x": 50, "y": 34 },
-      { "id": "a", "name": "Server A", "icon": "server", "x": 17, "y": 60 },
+      { "id": "lb", "name": "Load balancer", "icon": "balancer", "x": 50, "y": 34, "state": "hidden" },
+      { "id": "a", "name": "Server A", "icon": "server", "x": 17, "y": 60, "state": "hidden" },
       { "id": "b", "name": "Server B", "icon": "server", "x": 50, "y": 60 },
-      { "id": "c", "name": "Server C", "icon": "server", "x": 83, "y": 60 },
+      { "id": "c", "name": "Server C", "icon": "server", "x": 83, "y": 60, "state": "hidden" },
       { "id": "sessions", "name": "Session store", "icon": "database", "x": 50, "y": 84, "state": "hidden" }
     ],
-    "links": [["users", "lb"], ["lb", "a"], ["lb", "b"], ["lb", "c"], ["a", "sessions"], ["b", "sessions"], ["c", "sessions"]],
+    "links": [["users", "b"], ["users", "lb"], ["lb", "a"], ["lb", "b"], ["lb", "c"], ["a", "sessions"], ["b", "sessions"], ["c", "sessions"]],
     "steps": [
-      { "seconds": 5, "caption": "Customers see one address. Behind it, the load balancer chooses a server for every request.",
-        "messages": [{ "from": "users", "to": "lb", "text": "GET /cart" }] },
-      { "seconds": 5, "caption": "The simplest rule is round robin: A, then B, then C, then A again.",
+      { "seconds": 5, "caption": "The starting point: one server, one backend. The shop's address points straight at Server B.",
+        "messages": [{ "from": "users", "to": "b", "text": "GET /cart" }], "value": { "b": "load 30%" } },
+      { "seconds": 5, "caption": "Traffic grows. B is at its limit, and every deploy or crash takes the whole shop offline.",
+        "messages": [{ "from": "users", "to": "b", "text": "lots of requests" }], "state": { "b": "warn" }, "value": { "b": "load 100%" } },
+      { "seconds": 6, "caption": "Step 1: put a load balancer in front. The address now points to it, and it forwards everything to the same single server.",
+        "linkState": { "users-b": "hidden" }, "state": { "lb": "highlight" } },
+      { "seconds": 5, "caption": "Nothing changed for customers yet, but now there is one place that decides where each request goes.",
+        "messages": [{ "from": "users", "to": "lb", "text": "GET /cart" }, { "from": "lb", "to": "b", "text": "forward" }], "state": { "lb": "ok" } },
+      { "seconds": 6, "caption": "Step 2: start more copies of the same backend. The load balancer adds A and C to its pool, and now there are three paths.",
+        "state": { "a": "highlight", "c": "highlight", "b": "ok" }, "value": { "b": "" } },
+      { "seconds": 6, "caption": "Requests are spread out. The simplest rule is round robin: A, then B, then C, then A again.",
         "messages": [{ "from": "lb", "to": "a", "text": "1" }, { "from": "lb", "to": "b", "text": "2" }, { "from": "lb", "to": "c", "text": "3" }],
-        "value": { "a": "1 open", "b": "1 open", "c": "1 open" } },
-      { "seconds": 6, "caption": "But requests differ. A got a big report and is still busy. Round robin sends it more work anyway.",
-        "messages": [{ "from": "lb", "to": "a", "text": "4" }],
-        "state": { "a": "warn" }, "value": { "a": "9 open", "b": "0 open", "c": "1 open" } },
-      { "seconds": 5, "caption": "Least connections fixes this: send the request to the server with the fewest open requests.",
-        "messages": [{ "from": "lb", "to": "b", "text": "5" }],
-        "state": { "b": "highlight" }, "value": { "b": "1 open" } },
+        "state": { "a": "ok", "c": "ok" }, "value": { "a": "33%", "b": "33%", "c": "33%" } },
       { "seconds": 6, "caption": "Every few seconds the load balancer asks each server: are you healthy? C doesn't answer.",
         "messages": [{ "from": "lb", "to": "a", "text": "/health" }, { "from": "lb", "to": "b", "text": "/health" }, { "from": "lb", "to": "c", "text": "/health", "lost": true }],
-        "state": { "a": "ok", "b": "ok", "c": "down" }, "value": { "c": "" } },
-      { "seconds": 5, "caption": "C is taken out of rotation. Customers notice nothing, and A and B share the traffic.",
-        "messages": [{ "from": "lb", "to": "a", "text": "6" }, { "from": "lb", "to": "b", "text": "7" }],
-        "linkState": { "lb-c": "broken" } },
-      { "seconds": 6, "caption": "One catch: Anna's cart was in A's memory. Her next request lands on B, and her cart is empty.",
+        "state": { "c": "down" }, "value": { "c": "" } },
+      { "seconds": 5, "caption": "C is taken out of the pool. A and B share the traffic, and the shop stays open.",
+        "messages": [{ "from": "lb", "to": "a", "text": "4" }, { "from": "lb", "to": "b", "text": "5" }],
+        "linkState": { "lb-c": "broken" }, "value": { "a": "50%", "b": "50%" } },
+      { "seconds": 6, "caption": "One catch: Anna's cart was kept in A's memory. Her next request lands on B, and her cart is empty.",
         "messages": [{ "from": "lb", "to": "b", "text": "Anna: GET /cart" }],
         "state": { "b": "warn" }, "value": { "a": "Anna's cart", "b": "cart: empty" } },
-      { "seconds": 6, "caption": "Keep the cart in a shared session store instead. Now any server can serve Anna, and C can return safely.",
+      { "seconds": 6, "caption": "Step 3: move the cart to a shared session store. Now any server can serve any request, and C can rejoin safely.",
         "messages": [{ "from": "b", "to": "sessions", "text": "Anna's cart?" }],
         "state": { "sessions": "highlight", "b": "ok", "c": "ok" },
-        "value": { "a": "", "b": "", "c": "" },
-        "linkState": { "lb-c": "" } }
+        "value": { "a": "", "b": "", "c": "" }, "linkState": { "lb-c": "" } }
     ]
   },
   "cards": [
     { "type": "summary", "text": [
-      "A **load balancer** gives many servers one address and decides which server handles each request.",
+      "Going from one server to many takes three steps:",
       "",
-      "It does three jobs:",
+      "1. **Put a load balancer in front** of the existing server and point the address at it.",
+      "2. **Make the servers stateless:** sessions and carts move to a shared store.",
+      "3. **Add more copies** of the backend to the load balancer's pool.",
       "",
-      "- **Spreads the load** using a rule (round robin, least connections, hashing).",
-      "- **Checks health** and stops sending traffic to servers that fail.",
-      "- **Hides changes:** servers can be added or removed without customers noticing."
+      "From then on, the load balancer spreads requests and stops sending them to servers that fail."
     ] },
     { "type": "explanation", "text": [
-      "**Common rules:**",
+      "**Why step 1 alone is useful:** customers keep the same address, but you now control where requests go. You can add, remove or replace servers behind it without anyone noticing, for example during a deploy.",
       "",
-      "- **Round robin:** each server in turn. Simple, good when requests are similar.",
+      "**Do step 2 before step 3.** If the cart lives in one server's memory, users lose it when the load balancer sends them elsewhere. Sticky sessions (always the same server for the same user) hide the problem, but the state is still lost when that server dies.",
+      "",
+      "**How it picks a server:**",
+      "",
+      "- **Round robin:** each server in turn. Good when requests are similar.",
       "- **Weighted round robin:** a bigger machine gets a bigger share.",
       "- **Least connections:** the server with the fewest open requests. Good when some requests are slow.",
-      "- **Hashing:** the same client (by IP or a cookie) always goes to the same server.",
       "",
-      "**Sticky sessions** keep a user on one server, so in-memory state still works. But if that server dies, the state is gone, and the load spreads unevenly. Stateless servers with a shared session store are usually the better choice.",
+      "**Health checks** remove a failing server from the pool and add it back when it recovers.",
       "",
-      "**Layer 4 vs layer 7:** an L4 balancer only sees IP addresses and ports and forwards TCP connections. An L7 balancer reads HTTP, so it can route by path (`/api` to one group, `/images` to another) and terminate TLS."
+      "The load balancer is now a single point of failure itself, so in production there are at least two."
     ] },
     { "type": "code", "title": "nginx", "text": [
+      "# Step 1: one server behind the load balancer",
       "upstream shop {",
-      "    least_conn;",
+      "    server b.internal:8080;",
+      "}",
+      "",
+      "# Step 3: more copies, same address for customers",
+      "upstream shop {",
       "    server a.internal:8080;",
       "    server b.internal:8080;",
       "    server c.internal:8080 max_fails=3 fail_timeout=10s;",
@@ -70,15 +79,15 @@
       "",
       "server {",
       "    listen 80;",
-      "    location / {",
-      "        proxy_pass http://shop;",
-      "    }",
+      "    location / { proxy_pass http://shop; }",
       "}"
     ] },
     { "type": "term", "text": [
-      "**Health check:** a regular request from the load balancer (often `GET /health`) that tells it whether a server can take traffic.",
+      "**Load balancer:** gives many servers one address and decides which server handles each request.",
       "",
-      "**Sticky session (session affinity):** the load balancer sends every request from the same user to the same server.",
+      "**Pool (upstream):** the list of servers the load balancer can send requests to.",
+      "",
+      "**Health check:** a regular request from the load balancer (often `GET /health`) that tells it whether a server can take traffic.",
       "",
       "**Stateless server:** keeps no user data between requests, so any server can handle any request."
     ] },
@@ -88,9 +97,13 @@
     ] }
   ],
   "quiz": {
-    "question": "Some requests take 10 ms and some take 10 seconds. Which rule spreads the load best?",
-    "answers": ["Round robin", "Least connections", "Always the first server until it fails"],
-    "correct": 2,
-    "explanation": "Round robin counts requests, not work. Least connections sees that a server is still busy with slow requests and sends new ones elsewhere."
+    "question": "You put a load balancer in front of your server and add two more copies. Users say their cart sometimes empties. Why?",
+    "answers": [
+      "The cart is kept in one server's memory",
+      "The load balancer is too slow",
+      "Round robin loses requests"
+    ],
+    "correct": 1,
+    "explanation": "Each request can land on a different server. The cart must move to a shared store so every server sees it."
   }
 }

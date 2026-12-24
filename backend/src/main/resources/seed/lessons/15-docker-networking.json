@@ -1,0 +1,100 @@
+{
+  "title": "Docker networking: ports, names and localhost",
+  "scene": {
+    "nodes": [
+      { "id": "browser", "name": "Browser on host", "icon": "phone", "x": 50, "y": 8 },
+      { "id": "app", "name": "app", "icon": "server", "x": 50, "y": 40, "value": "listens :8080" },
+      { "id": "db", "name": "db", "icon": "database", "x": 17, "y": 74, "value": ":5432" },
+      { "id": "kc", "name": "keycloak", "icon": "server", "x": 83, "y": 74, "value": ":8080" }
+    ],
+    "links": [["browser", "app"], ["browser", "kc"], ["app", "db"], ["app", "kc"]],
+    "steps": [
+      { "seconds": 6, "caption": "Three containers, as in this course's docker-compose.yml. Each has its own network address and its own ports." },
+      { "seconds": 6, "caption": "The app listens on port 8080 inside its container. From the browser on the host, nothing answers.",
+        "messages": [{ "from": "browser", "to": "app", "text": "localhost:8080", "lost": true }],
+        "state": { "app": "warn" } },
+      { "seconds": 6, "caption": "Publish the port: ports \"8080:8080\" forwards the host's port 8080 into the container.",
+        "messages": [{ "from": "browser", "to": "app", "text": "localhost:8080" }],
+        "state": { "app": "highlight" } },
+      { "seconds": 7, "caption": "The app connects to its database at localhost:5432. It fails: inside a container, localhost is the container itself.",
+        "messages": [{ "from": "app", "to": "db", "text": "localhost:5432", "lost": true }],
+        "state": { "app": "warn" } },
+      { "seconds": 6, "caption": "Compose puts the services on one network with built-in DNS. The service name is the host name: db:5432.",
+        "messages": [{ "from": "app", "to": "db", "text": "db:5432" }],
+        "state": { "app": "ok", "db": "highlight" } },
+      { "seconds": 6, "caption": "When db restarts it gets a new IP address. The name stays the same, so the app needs no change.",
+        "messages": [{ "from": "app", "to": "db", "text": "db:5432" }],
+        "state": { "db": "ok" }, "value": { "db": "new IP, same name" } },
+      { "seconds": 6, "caption": "db has no published port. Only containers on the same network reach it, not the outside world.",
+        "messages": [{ "from": "browser", "to": "db", "text": "localhost:5432", "lost": true }],
+        "value": { "db": ":5432 (internal)" } },
+      { "seconds": 7, "caption": "A trap: one service, two addresses. The browser reaches Keycloak at localhost:8081, the app at keycloak:8080.",
+        "messages": [{ "from": "browser", "to": "kc", "text": "localhost:8081" }, { "from": "app", "to": "kc", "text": "keycloak:8080" }],
+        "state": { "kc": "warn" } },
+      { "seconds": 7, "caption": "Tokens contain the issuer address, so both sides must agree on it. This course sets one public address and lets the app fetch keys over the internal one.",
+        "state": { "kc": "ok" }, "value": { "kc": "issuer: localhost:8081" } }
+    ]
+  },
+  "cards": [
+    { "type": "summary", "text": [
+      "- Every container has its **own network**: own IP, own ports, own `localhost`.",
+      "- **Publish a port** (`8080:8080`) to reach a container from the host.",
+      "- Containers on the same Compose network reach each other **by service name** (`db:5432`).",
+      "- Don't publish what only other containers need, such as the database."
+    ] },
+    { "type": "explanation", "text": [
+      "**localhost inside a container** means that container, not the host and not other containers. This is the most common Docker networking mistake.",
+      "",
+      "**Names instead of IP addresses:** containers are replaced all the time and get new addresses. Docker's built-in DNS resolves service names to the current address. Platforms like OpenShift do the same with Services.",
+      "",
+      "**Ports: host side vs container side.** In `\"8081:8080\"` the first number is the port on the host, the second the port inside the container. That's how Keycloak can listen on 8080 inside while the host uses 8081.",
+      "",
+      "**Two addresses for one service:** the browser and the containers see a service under different names. Anything that embeds an address, such as token issuers or redirect URLs, must pick the public one. In this course: `KC_HOSTNAME` is the public address, and the app fetches the signing keys at `keycloak:8080` inside the network.",
+      "",
+      "**Startup order:** `depends_on` with a health check makes the app wait until the database actually accepts connections."
+    ] },
+    { "type": "code", "title": "Compose", "text": [
+      "services:",
+      "  db:",
+      "    image: postgres:16",
+      "    healthcheck:",
+      "      test: [\"CMD-SHELL\", \"pg_isready -U tikmetok\"]",
+      "    # no ports: only reachable inside the network",
+      "",
+      "  keycloak:",
+      "    image: quay.io/keycloak/keycloak:26.8",
+      "    environment:",
+      "      KC_HOSTNAME: http://localhost:8081",
+      "    ports: [\"8081:8080\"]       # host:container",
+      "",
+      "  app:",
+      "    build: ./backend",
+      "    environment:",
+      "      SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/tikmetok",
+      "    ports: [\"8080:8080\"]",
+      "    depends_on:",
+      "      db: { condition: service_healthy }"
+    ] },
+    { "type": "term", "text": [
+      "**Published port:** a host port forwarded into a container.",
+      "",
+      "**Service discovery:** finding another service by name instead of a fixed address.",
+      "",
+      "**Bridge network:** the private network Docker creates for containers on one host; Compose makes one per project."
+    ] },
+    { "type": "source", "text": [
+      "- Docker documentation: Networking overview, Networking in Compose.",
+      "- Docker documentation: Compose file reference, ports and depends_on."
+    ] }
+  ],
+  "quiz": {
+    "question": "In Compose, the app container connects to jdbc:postgresql://localhost:5432 and fails. What is the fix?",
+    "answers": [
+      "Publish port 5432 on the db service",
+      "Use the service name: jdbc:postgresql://db:5432",
+      "Run both services in the same image"
+    ],
+    "correct": 2,
+    "explanation": "Inside the app container, localhost is the app container itself. The database is reachable by its service name on the shared network."
+  }
+}

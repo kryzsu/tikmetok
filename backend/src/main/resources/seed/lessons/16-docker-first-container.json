@@ -1,0 +1,112 @@
+{
+  "title": "Your first container: Dockerfile → image → container",
+  "scene": {
+    "nodes": [
+      { "id": "file", "name": "Dockerfile", "icon": "file", "x": 15, "y": 30, "value": "+ app.jar" },
+      { "id": "image", "name": "Image", "icon": "image", "x": 50, "y": 30, "state": "hidden" },
+      { "id": "box", "name": "Container", "icon": "container", "x": 85, "y": 30, "state": "hidden" },
+      { "id": "you", "name": "Your terminal", "icon": "laptop", "x": 50, "y": 76 }
+    ],
+    "links": [["file", "image"], ["image", "box"], ["you", "file"], ["you", "image"], ["you", "box"]],
+    "steps": [
+      { "seconds": 6, "caption": "Everything here happens on your own laptop. You need Docker installed, and a folder with your app and a file called Dockerfile.",
+        "state": { "file": "highlight" } },
+      { "seconds": 7, "caption": "The Dockerfile is a recipe: start FROM a base image that has Java, COPY your app.jar in, and say which command starts it.",
+        "state": { "file": "ok" }, "value": { "file": "FROM, COPY, CMD" } },
+      { "seconds": 6, "caption": "Run docker build. Docker reads the Dockerfile and the files in the folder, step by step.",
+        "messages": [{ "from": "you", "to": "file", "text": "docker build -t hello:1.0 ." }] },
+      { "seconds": 6, "caption": "The result is an image called hello:1.0: your app plus Java plus a small Linux, packed together and read-only.",
+        "state": { "image": "highlight" }, "value": { "image": "hello:1.0" } },
+      { "seconds": 6, "caption": "docker images lists it. An image is only stored on disk. Nothing is running yet.",
+        "messages": [{ "from": "you", "to": "image", "text": "docker images" }],
+        "state": { "image": "ok" }, "value": { "image": "hello:1.0, not running" } },
+      { "seconds": 6, "caption": "docker run creates a container from the image and starts the command from the Dockerfile.",
+        "messages": [{ "from": "you", "to": "image", "text": "docker run -p 8080:8080" }],
+        "value": { "image": "hello:1.0" } },
+      { "seconds": 6, "caption": "The container is running: a process on your laptop, isolated in its own file system and network.",
+        "state": { "box": "highlight" }, "value": { "box": "running" } },
+      { "seconds": 6, "caption": "Test it. -p 8080:8080 forwards port 8080 of your laptop into the container.",
+        "messages": [{ "from": "you", "to": "box", "text": "curl localhost:8080" }],
+        "state": { "box": "ok" } },
+      { "seconds": 5, "caption": "The app inside the container answers.",
+        "messages": [{ "from": "box", "to": "you", "text": "Hello!" }] },
+      { "seconds": 6, "caption": "docker ps shows running containers, and docker logs shows what the app printed.",
+        "messages": [{ "from": "you", "to": "box", "text": "docker logs hello" }],
+        "value": { "box": "Started in 0.8 s" } },
+      { "seconds": 7, "caption": "docker stop stops the container, docker rm deletes it. The image stays, so the next docker run starts a fresh container in a second.",
+        "messages": [{ "from": "you", "to": "box", "text": "docker stop / rm" }],
+        "state": { "box": "hidden" }, "value": { "image": "hello:1.0, still here" } }
+    ]
+  },
+  "cards": [
+    { "type": "summary", "text": [
+      "Three things, three commands:",
+      "",
+      "1. **Dockerfile:** the recipe you write.",
+      "2. **Image:** what `docker build` makes from it. Read-only, stored on disk.",
+      "3. **Container:** what `docker run` starts from the image. A running process.",
+      "",
+      "One Dockerfile → one image → as many containers as you want."
+    ] },
+    { "type": "explanation", "text": [
+      "**Step by step, on your laptop:**",
+      "",
+      "1. Install Docker Desktop (or Docker Engine on Linux). `docker version` should answer.",
+      "2. Build your app as usual, for example `mvn package`, so `target/app.jar` exists.",
+      "3. Write the Dockerfile next to it (see the Dockerfile tab).",
+      "4. `docker build -t hello:1.0 .` The dot is the **build context**: the folder Docker may copy files from.",
+      "5. `docker run -d --name hello -p 8080:8080 hello:1.0` `-d` runs it in the background, `--name` gives it a name, `-p` publishes the port.",
+      "6. `curl localhost:8080` or open it in the browser.",
+      "7. `docker stop hello` and `docker rm hello` when you are done.",
+      "",
+      "**Common mistakes:**",
+      "",
+      "- Forgetting `-p`: the app runs, but nothing on your laptop can reach it.",
+      "- The app listens on `127.0.0.1` inside the container: it must listen on `0.0.0.0` to accept connections from outside. Spring Boot does this by default.",
+      "- `docker run` again with the same `--name`: remove the old container first."
+    ] },
+    { "type": "code", "title": "Dockerfile", "text": [
+      "# Dockerfile, next to the target/ folder",
+      "FROM eclipse-temurin:21-jre",
+      "WORKDIR /app",
+      "COPY target/app.jar app.jar",
+      "EXPOSE 8080",
+      "CMD [\"java\", \"-jar\", \"app.jar\"]"
+    ] },
+    { "type": "code", "title": "Commands", "text": [
+      "mvn package                          # build the jar",
+      "docker build -t hello:1.0 .          # Dockerfile -> image",
+      "docker images                        # list images",
+      "",
+      "docker run -d --name hello -p 8080:8080 hello:1.0   # image -> container",
+      "docker ps                            # running containers",
+      "curl localhost:8080",
+      "docker logs hello",
+      "",
+      "docker stop hello                    # stop the container",
+      "docker rm hello                      # delete the container",
+      "docker rmi hello:1.0                 # delete the image"
+    ] },
+    { "type": "term", "text": [
+      "**Build context:** the folder given to `docker build`; the Dockerfile can only COPY files from here.",
+      "",
+      "**FROM / COPY / CMD:** start from a base image / copy files into the image / the command the container runs.",
+      "",
+      "**EXPOSE:** documents which port the app listens on. It does not publish it; `-p` does."
+    ] },
+    { "type": "source", "text": [
+      "- Docker documentation: Get started, Build and push your first image, Run containers.",
+      "- Docker documentation: Dockerfile reference (FROM, COPY, CMD, EXPOSE)."
+    ] }
+  ],
+  "quiz": {
+    "question": "You ran docker build and see your image in docker images. Is your app running now?",
+    "answers": [
+      "Yes, building starts it",
+      "No, an image is only stored; docker run starts a container from it",
+      "Only if the Dockerfile has EXPOSE"
+    ],
+    "correct": 2,
+    "explanation": "An image is a read-only package on disk. A container is a running instance, and only docker run creates one."
+  }
+}

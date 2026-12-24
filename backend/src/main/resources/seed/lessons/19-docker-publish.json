@@ -1,0 +1,94 @@
+{
+  "title": "Publish an image: tag, log in, push",
+  "scene": {
+    "nodes": [
+      { "id": "you", "name": "Your terminal", "icon": "laptop", "x": 17, "y": 12 },
+      { "id": "image", "name": "Local image", "icon": "image", "x": 17, "y": 66, "value": "hello:1.0" },
+      { "id": "registry", "name": "Registry quay.io", "icon": "warehouse", "x": 80, "y": 40, "value": "myteam/hello: empty" }
+    ],
+    "links": [["you", "image"], ["you", "registry"], ["image", "registry"]],
+    "steps": [
+      { "seconds": 6, "caption": "You built hello:1.0. It exists only on your laptop: no server and no teammate can run it yet.",
+        "state": { "image": "highlight" } },
+      { "seconds": 7, "caption": "An image name says where it belongs: registry / namespace / repository : tag. docker tag adds such a name. Same image, no copy.",
+        "messages": [{ "from": "you", "to": "image", "text": "docker tag" }],
+        "state": { "image": "ok" }, "value": { "image": "quay.io/myteam/hello:1.0" } },
+      { "seconds": 6, "caption": "Pushing needs write access. Log in to the registry, with an access token rather than your password.",
+        "messages": [{ "from": "you", "to": "registry", "text": "docker login quay.io" }] },
+      { "seconds": 5, "caption": "The registry accepts the token. Docker stores the credential for the next commands.",
+        "messages": [{ "from": "registry", "to": "you", "text": "Login Succeeded" }] },
+      { "seconds": 6, "caption": "docker push uploads the image layer by layer.",
+        "messages": [{ "from": "image", "to": "registry", "text": "3 layers, 270 MB" }],
+        "state": { "registry": "highlight" }, "value": { "registry": "myteam/hello: 1.0" } },
+      { "seconds": 7, "caption": "The registry answers with a digest: a hash of the image's content. The same digest always means exactly the same bytes.",
+        "messages": [{ "from": "registry", "to": "you", "text": "sha256:4f2a…" }],
+        "state": { "registry": "ok" }, "value": { "you": "digest sha256:4f2a…" } },
+      { "seconds": 7, "caption": "Release 1.1: build, tag and push again. The registry already has the base and library layers, so only the changed layer is uploaded.",
+        "messages": [{ "from": "image", "to": "registry", "text": "1 layer, 3 MB" }],
+        "value": { "image": "quay.io/myteam/hello:1.1", "registry": "myteam/hello: 1.0, 1.1", "you": "" } },
+      { "seconds": 7, "caption": "Now any machine that is allowed to can pull it. In practice a CI pipeline runs these steps on every release, not a laptop.",
+        "state": { "registry": "highlight" } }
+    ]
+  },
+  "cards": [
+    { "type": "summary", "text": [
+      "To share an image, put it in a **registry**:",
+      "",
+      "1. **Name** it with the registry and repository: `docker tag hello:1.0 quay.io/myteam/hello:1.0`",
+      "2. **Log in:** `docker login quay.io`",
+      "3. **Push:** `docker push quay.io/myteam/hello:1.0`",
+      "",
+      "Only layers the registry doesn't have yet are uploaded."
+    ] },
+    { "type": "explanation", "text": [
+      "**Image names:** `quay.io/myteam/hello:1.1` = registry `quay.io`, namespace `myteam`, repository `hello`, tag `1.1`. Without a registry, Docker assumes Docker Hub (`hello:1.1` = `docker.io/library/hello:1.1`).",
+      "",
+      "**Which registry?** Docker Hub, Quay.io, GitHub Container Registry, or your company's own (Harbor, Artifactory). OpenShift has an internal registry too; you push to it after `oc registry login`.",
+      "",
+      "**Tags vs digests:** a tag is a movable label. `1.1` can be pushed again with different content, and `latest` moves on every push. A digest (`@sha256:…`) is the content's hash and never changes. Use version tags for people, digests for exact deployments.",
+      "",
+      "**Build for the right CPU:** a Mac with Apple silicon builds `arm64` images by default, but most servers are `amd64`. Build for both and push in one step: `docker buildx build --platform linux/amd64,linux/arm64 --push`.",
+      "",
+      "**Credentials:** use access tokens or robot accounts with only the rights needed. Never put passwords or tokens into the image itself: anyone who can pull it can read them."
+    ] },
+    { "type": "code", "title": "Commands", "text": [
+      "# build with the full name right away",
+      "docker build -t quay.io/myteam/hello:1.0 .",
+      "",
+      "# or add the name to an existing image",
+      "docker tag hello:1.0 quay.io/myteam/hello:1.0",
+      "",
+      "docker login quay.io              # asks for user and token",
+      "docker push quay.io/myteam/hello:1.0",
+      "",
+      "# several CPU types in one go (build + push)",
+      "docker buildx build \\",
+      "  --platform linux/amd64,linux/arm64 \\",
+      "  -t quay.io/myteam/hello:1.1 --push ."
+    ] },
+    { "type": "term", "text": [
+      "**Repository:** all versions (tags) of one image in a registry, such as `myteam/hello`.",
+      "",
+      "**Tag:** a movable, human-readable label for one version: `1.0`, `1.1`, `latest`.",
+      "",
+      "**Digest:** the SHA-256 hash of an image's content; an exact, unchangeable reference.",
+      "",
+      "**Robot account / access token:** a non-personal credential with limited rights, for scripts and pipelines."
+    ] },
+    { "type": "source", "text": [
+      "- Docker documentation: docker image tag, docker login, docker image push.",
+      "- Docker documentation: Multi-platform builds.",
+      "- Red Hat OpenShift documentation: Accessing the registry."
+    ] }
+  ],
+  "quiz": {
+    "question": "Why do you run docker tag hello:1.0 quay.io/myteam/hello:1.0 before pushing?",
+    "answers": [
+      "It makes a copy of the image for the registry",
+      "The name tells docker push which registry and repository to send it to",
+      "It compresses the image"
+    ],
+    "correct": 2,
+    "explanation": "A tag is only a name. The registry part of the name decides where the push goes; no data is copied."
+  }
+}

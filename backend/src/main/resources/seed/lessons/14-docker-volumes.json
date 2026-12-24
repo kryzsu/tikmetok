@@ -1,0 +1,94 @@
+{
+  "title": "Docker volumes: where the data survives",
+  "scene": {
+    "nodes": [
+      { "id": "app", "name": "App", "icon": "server", "x": 50, "y": 8 },
+      { "id": "a", "name": "DB container A", "icon": "server", "x": 20, "y": 42, "value": "postgres:16.4" },
+      { "id": "b", "name": "DB container B", "icon": "server", "x": 80, "y": 42, "state": "hidden" },
+      { "id": "vol", "name": "Volume pgdata", "icon": "database", "x": 50, "y": 76, "state": "hidden" }
+    ],
+    "links": [["app", "a"], ["app", "b"], ["a", "vol"], ["b", "vol"]],
+    "steps": [
+      { "seconds": 6, "caption": "A database runs in container A, without a volume. Its files go into the container's own writable layer.",
+        "messages": [{ "from": "app", "to": "a", "text": "INSERT order" }],
+        "value": { "a": "orders: 3" } },
+      { "seconds": 6, "caption": "Time for a patch release. Container A is removed and container B starts from the new image.",
+        "state": { "a": "hidden", "b": "ok" }, "value": { "b": "postgres:16.6" } },
+      { "seconds": 6, "caption": "B starts empty. The data lived in A's writable layer and was deleted together with A.",
+        "messages": [{ "from": "app", "to": "b", "text": "SELECT orders" }],
+        "state": { "b": "warn" }, "value": { "b": "orders: 0" } },
+      { "seconds": 6, "caption": "Rewind, this time with a volume: storage that Docker manages outside any container's life cycle.",
+        "state": { "b": "hidden", "a": "ok", "vol": "highlight" }, "value": { "a": "postgres:16.4", "b": "postgres:16.6", "vol": "empty" } },
+      { "seconds": 6, "caption": "A mounts the volume at its data directory. Every write goes to the volume, not into the container.",
+        "messages": [{ "from": "app", "to": "a", "text": "INSERT order" }, { "from": "a", "to": "vol", "text": "write" }],
+        "state": { "vol": "ok" }, "value": { "vol": "orders: 3" } },
+      { "seconds": 6, "caption": "Remove A, start B from the new image, and mount the same volume.",
+        "state": { "a": "hidden", "b": "ok" } },
+      { "seconds": 6, "caption": "B finds the data exactly where A left it. The container was replaced, the data was not.",
+        "messages": [{ "from": "app", "to": "b", "text": "SELECT orders" }, { "from": "b", "to": "vol", "text": "read" }],
+        "state": { "b": "highlight" }, "value": { "b": "orders: 3" } },
+      { "seconds": 7, "caption": "One limit in a distributed system: a volume lives on one machine's disk. A container started on another host won't see it.",
+        "state": { "b": "ok", "vol": "warn" }, "value": { "vol": "on host 1 only" } }
+    ]
+  },
+  "cards": [
+    { "type": "summary", "text": [
+      "A container's own files disappear when the container is removed.",
+      "",
+      "Anything that must survive goes into a **volume**: storage managed by Docker, mounted into the container at a path.",
+      "",
+      "Replace the container as often as you like; the volume keeps the data."
+    ] },
+    { "type": "explanation", "text": [
+      "**Two kinds of mounts:**",
+      "",
+      "- **Named volume** (`pgdata:/var/lib/postgresql/data`): Docker decides where it lives on disk. Use it for data.",
+      "- **Bind mount** (`./keycloak:/opt/keycloak/data/import`): a folder from the host. Use it for config files or source code in development.",
+      "",
+      "**Stateless vs stateful:** app containers should keep nothing on disk, so they can be replaced, moved and scaled freely. Only a few services, like databases, need volumes. This is the same idea as the stateless servers behind a load balancer.",
+      "",
+      "**Many hosts:** a volume is local to one machine. When containers can be scheduled anywhere (OpenShift, Kubernetes), use network storage through a PersistentVolumeClaim, or a managed database outside the cluster.",
+      "",
+      "**Careful:** `docker compose down -v` deletes the volumes too. A volume is not a backup."
+    ] },
+    { "type": "code", "title": "Shell / Compose", "text": [
+      "docker volume create pgdata",
+      "docker run -d --name db \\",
+      "  -v pgdata:/var/lib/postgresql/data \\",
+      "  postgres:16.4",
+      "",
+      "# replace the container, keep the data",
+      "docker rm -f db",
+      "docker run -d --name db -v pgdata:/var/lib/postgresql/data postgres:16.6",
+      "",
+      "# docker-compose.yml (as in this course)",
+      "services:",
+      "  db:",
+      "    image: postgres:16",
+      "    volumes: [db:/var/lib/postgresql/data]",
+      "volumes:",
+      "  db:"
+    ] },
+    { "type": "term", "text": [
+      "**Writable layer:** the thin, per-container layer on top of the image where the container's file changes go. Deleted with the container.",
+      "",
+      "**Volume:** Docker-managed storage that exists independently of containers.",
+      "",
+      "**Bind mount:** a host folder mounted into a container."
+    ] },
+    { "type": "source", "text": [
+      "- Docker documentation: Storage, Volumes and Bind mounts.",
+      "- Red Hat OpenShift documentation: Understanding persistent storage."
+    ] }
+  ],
+  "quiz": {
+    "question": "You run docker compose down and then up. Where is the database data still there?",
+    "answers": [
+      "Only if it is stored in a volume",
+      "Always, containers keep their files",
+      "Never, the data is always lost"
+    ],
+    "correct": 1,
+    "explanation": "down removes the containers and their writable layers. Named volumes stay, unless you add -v."
+  }
+}

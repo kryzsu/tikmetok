@@ -37,7 +37,11 @@ const ICONS = {
   balancer: `<path ${T} d="M0 -30L30 0L0 30L-30 0Z"/><path ${V} d="M0 -14V0M0 0L-12 10M0 0L12 10"/>`,
   card: `<rect ${T} x="-32" y="-22" width="64" height="44" rx="6"/><path ${V} d="M-32 -8H32M-20 9H-2"/>`,
   warehouse: `<path ${T} d="M-30 28V-8L0 -28L30 -8V28Z"/><path ${V} d="M-14 28V6H14V28M-14 17H14"/>`,
-  truck: `<path ${T} d="M-32 16V-18H8V-8H22L32 4V16Z"/><circle ${T} cx="-16" cy="18" r="8"/><circle ${T} cx="18" cy="18" r="8"/><path ${V} d="M8 -8V16"/>`
+  truck: `<path ${T} d="M-32 16V-18H8V-8H22L32 4V16Z"/><circle ${T} cx="-16" cy="18" r="8"/><circle ${T} cx="18" cy="18" r="8"/><path ${V} d="M8 -8V16"/>`,
+  file: `<path ${T} d="M-20 -28H8L22 -14V28H-20Z"/><path ${V} d="M8 -28V-14H22M-10 0H12M-10 12H12"/>`,
+  image: `<path ${T} d="M0 -26L30 -12L0 2L-30 -12Z"/><path ${V} d="M-30 0L0 14L30 0M-30 12L0 26L30 12"/>`,
+  container: `<rect ${T} x="-32" y="-20" width="64" height="40" rx="3"/><path ${V} d="M-20 -12V12M-8 -12V12M4 -12V12M16 -12V12"/>`,
+  laptop: `<rect ${T} x="-24" y="-22" width="48" height="32" rx="3"/><path ${V} d="M-32 18H32"/>`
 };
 
 /* ---------- animation: each frame depends only on time, so it can be scrubbed ---------- */

@@ -1,0 +1,106 @@
+{
+  "title": "Kafka at-least-once: nothing lost, maybe twice",
+  "scene": {
+    "nodes": [
+      { "id": "producer", "name": "Producer", "icon": "server", "x": 50, "y": 8, "value": "Orders" },
+      { "id": "broker", "name": "Leader broker", "icon": "queue", "x": 50, "y": 42, "value": "log: 41" },
+      { "id": "replica", "name": "Replica", "icon": "queue", "x": 85, "y": 42, "value": "log: 41" },
+      { "id": "consumer", "name": "Consumer", "icon": "server", "x": 50, "y": 76, "value": "emails: 0" },
+      { "id": "offsets", "name": "Committed offset", "icon": "database", "x": 15, "y": 76, "value": "next: 42" }
+    ],
+    "links": [["producer", "broker"], ["broker", "replica"], ["broker", "consumer"], ["consumer", "offsets"]],
+    "steps": [
+      { "seconds": 6, "caption": "Same setup: Orders produces events, Emails consumes them. This time nothing may be lost, so both sides confirm every step." },
+      { "seconds": 5, "caption": "Producer, acks=all: it sends order #42 and waits for an ack.",
+        "messages": [{ "from": "producer", "to": "broker", "text": "order #42" }],
+        "value": { "broker": "log: 41, 42" } },
+      { "seconds": 5, "caption": "The leader copies the message to its replica first, so one crashed broker can't lose it.",
+        "messages": [{ "from": "broker", "to": "replica", "text": "#42" }],
+        "value": { "replica": "log: 41, 42" } },
+      { "seconds": 5, "caption": "The replica confirms. Now the write is safe.",
+        "messages": [{ "from": "replica", "to": "broker", "text": "ok" }] },
+      { "seconds": 6, "caption": "The leader sends the ack, but it is lost on the way back. The producer only sees a timeout.",
+        "messages": [{ "from": "broker", "to": "producer", "text": "ack", "lost": true }],
+        "state": { "producer": "warn" } },
+      { "seconds": 6, "caption": "It can't tell whether the write happened, so it retries. The log now holds order #42 twice.",
+        "messages": [{ "from": "producer", "to": "broker", "text": "order #42" }],
+        "value": { "broker": "log: 41, 42, 42′", "replica": "log: 41, 42, 42′" }, "state": { "broker": "warn" } },
+      { "seconds": 5, "caption": "This time the ack arrives. Nothing was lost, but there is a duplicate.",
+        "messages": [{ "from": "broker", "to": "producer", "text": "ack" }],
+        "state": { "producer": "ok", "broker": "ok" } },
+      { "seconds": 5, "caption": "Consumer side. It polls from its committed offset, 42.",
+        "messages": [{ "from": "consumer", "to": "broker", "text": "poll from 42" }] },
+      { "seconds": 5, "caption": "The broker returns order #42.",
+        "messages": [{ "from": "broker", "to": "consumer", "text": "order #42" }] },
+      { "seconds": 6, "caption": "At-least-once: process first. The consumer sends the email for #42.",
+        "value": { "consumer": "emails: 1" }, "state": { "consumer": "highlight" } },
+      { "seconds": 6, "caption": "It crashes before it could commit. The committed offset still says 42.",
+        "state": { "consumer": "down" }, "value": { "consumer": "" } },
+      { "seconds": 6, "caption": "After a restart it asks where to continue, and gets 42 again.",
+        "messages": [{ "from": "consumer", "to": "offsets", "text": "where?" }, { "from": "offsets", "to": "consumer", "text": "42" }],
+        "state": { "consumer": "ok" }, "value": { "consumer": "emails: 1" } },
+      { "seconds": 6, "caption": "So order #42 is processed again, and the customer gets a second email.",
+        "messages": [{ "from": "broker", "to": "consumer", "text": "order #42" }],
+        "state": { "consumer": "warn" }, "value": { "consumer": "emails: 2" } },
+      { "seconds": 7, "caption": "The fix: an idempotent consumer remembers processed order IDs. It would skip #42 here, skip the duplicate 42′ too, and then commit.",
+        "messages": [{ "from": "consumer", "to": "offsets", "text": "commit 44" }],
+        "state": { "consumer": "ok", "offsets": "highlight" }, "value": { "offsets": "next: 44", "consumer": "with fix: 1 email" } }
+    ]
+  },
+  "cards": [
+    { "type": "summary", "text": [
+      "**At-least-once:** every message is processed, but some may be processed more than once.",
+      "",
+      "Both sides retry until they are sure:",
+      "",
+      "- **Producer:** `acks=all` and retries. A lost ack causes a resend, so the log can hold duplicates.",
+      "- **Consumer:** processes **first**, commits the offset **after**. A crash in between means the message is read again.",
+      "",
+      "So the consumer must be **idempotent**."
+    ] },
+    { "type": "explanation", "text": [
+      "**Producer sequence:** send → leader writes → replicas copy → leader acks → producer moves on. No ack before the timeout? Send again.",
+      "",
+      "**Consumer sequence:** poll → process → **commit offset**. The offset moves only after the work is really done.",
+      "",
+      "**Duplicates from the producer** can be removed by Kafka itself: with `enable.idempotence=true` every message carries a producer ID and a sequence number, and the broker drops a resend it has already written. This is the default since Kafka 3.0.",
+      "",
+      "**Duplicates from the consumer** Kafka can't remove when the effect is outside Kafka, such as an email or a database row. Store the processed message IDs (or use an upsert) in the same transaction as the effect. See the idempotency lesson.",
+      "",
+      "At-least-once plus an idempotent consumer gives the result people usually mean by \"exactly once\"."
+    ] },
+    { "type": "code", "title": "Java", "text": [
+      "// Producer: wait for all in-sync replicas, retry",
+      "props.put(\"acks\", \"all\");",
+      "props.put(\"enable.idempotence\", \"true\");",
+      "producer.send(record, (meta, err) -> { if (err != null) log.error(\"not stored\", err); });",
+      "",
+      "// Consumer: process first, then commit",
+      "props.put(\"enable.auto.commit\", \"false\");",
+      "while (true) {",
+      "    var records = consumer.poll(Duration.ofSeconds(1));",
+      "    for (var r : records)",
+      "        if (processed.add(r.key()))  // skip if seen",
+      "            sendEmail(r.value());    // 1. process",
+      "    consumer.commitSync();           // 2. commit",
+      "}"
+    ] },
+    { "type": "term", "text": [
+      "**acks=all:** the leader acks only after every in-sync replica has the message.",
+      "",
+      "**Idempotent producer:** the broker uses a producer ID and sequence numbers to drop resent messages it already has.",
+      "",
+      "**Idempotent consumer:** processing the same message twice has the same effect as processing it once."
+    ] },
+    { "type": "source", "text": [
+      "- Apache Kafka documentation: Design, Message Delivery Semantics and Replication.",
+      "- Apache Kafka documentation: Producer configs (acks, enable.idempotence)."
+    ] }
+  ],
+  "quiz": {
+    "question": "The consumer processes a message, then crashes before committing the offset. What happens after the restart?",
+    "answers": ["The message is skipped", "The message is processed again", "Kafka knows it was processed and moves on"],
+    "correct": 2,
+    "explanation": "The committed offset still points at the message, so it is read again. That is why the consumer must handle duplicates."
+  }
+}

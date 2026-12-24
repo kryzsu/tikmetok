@@ -1,0 +1,109 @@
+{
+  "title": "Docker Compose: the whole system with one command",
+  "scene": {
+    "nodes": [
+      { "id": "you", "name": "Your terminal", "icon": "laptop", "x": 50, "y": 8 },
+      { "id": "file", "name": "docker-compose.yml", "icon": "file", "x": 50, "y": 36 },
+      { "id": "db", "name": "db", "icon": "container", "x": 17, "y": 70, "state": "hidden" },
+      { "id": "kc", "name": "keycloak", "icon": "container", "x": 50, "y": 70, "state": "hidden" },
+      { "id": "app", "name": "app", "icon": "container", "x": 83, "y": 70, "state": "hidden" }
+    ],
+    "links": [["you", "file"], ["file", "db"], ["file", "kc"], ["file", "app"]],
+    "steps": [
+      { "seconds": 7, "caption": "This course needs three containers: a database, Keycloak and the app. Three long docker run commands, in the right order, every time? Error-prone." },
+      { "seconds": 7, "caption": "docker-compose.yml describes them all in one file: images, ports, environment, volumes, and which service needs which.",
+        "state": { "file": "highlight" }, "value": { "file": "3 services" } },
+      { "seconds": 6, "caption": "One command, run in the project folder.",
+        "messages": [{ "from": "you", "to": "file", "text": "docker compose up --build" }],
+        "state": { "file": "ok" } },
+      { "seconds": 6, "caption": "Compose builds the app image, then creates a private network and a volume for the project.",
+        "value": { "file": "network + volume" } },
+      { "seconds": 6, "caption": "It starts db first. The app must wait until the health check says the database accepts connections.",
+        "state": { "db": "warn" }, "value": { "db": "starting" } },
+      { "seconds": 5, "caption": "db is healthy.",
+        "state": { "db": "ok" }, "value": { "db": "healthy" } },
+      { "seconds": 6, "caption": "Now Keycloak and the app start. They find each other by service name on the project network.",
+        "state": { "kc": "ok", "app": "ok" }, "value": { "kc": ":8081", "app": ":8080" } },
+      { "seconds": 6, "caption": "docker compose ps shows the state of each service, docker compose logs -f app follows one of them.",
+        "messages": [{ "from": "you", "to": "file", "text": "compose logs -f app" }] },
+      { "seconds": 7, "caption": "You changed the code. Rebuild and replace only the app; db and Keycloak keep running.",
+        "messages": [{ "from": "you", "to": "file", "text": "compose up --build app" }],
+        "state": { "app": "highlight" }, "value": { "app": "rebuilt" } },
+      { "seconds": 7, "caption": "docker compose down stops and removes the containers and the network. The volume with the data stays, unless you add -v.",
+        "messages": [{ "from": "you", "to": "file", "text": "docker compose down" }],
+        "state": { "db": "hidden", "kc": "hidden", "app": "hidden" }, "value": { "file": "volume kept" } }
+    ]
+  },
+  "cards": [
+    { "type": "summary", "text": [
+      "**Docker Compose** runs a multi-container system from one file, `docker-compose.yml`.",
+      "",
+      "- `docker compose up --build`: build, create network and volumes, start everything in order.",
+      "- `docker compose logs -f`, `ps`: watch it.",
+      "- `docker compose down`: remove it again; volumes stay."
+    ] },
+    { "type": "explanation", "text": [
+      "**What Compose does for you:**",
+      "",
+      "- Builds images that have a `build:` folder, pulls the others.",
+      "- Creates one network per project, so services reach each other by name (`db:5432`).",
+      "- Creates named volumes and mounts them.",
+      "- Starts services in dependency order; with `condition: service_healthy` it waits for health checks.",
+      "",
+      "**Everyday commands:**",
+      "",
+      "- `docker compose up -d db keycloak`: start only some services, as this course's README does for development.",
+      "- `docker compose up --build app`: rebuild and replace one service.",
+      "- `docker compose exec db psql -U tikmetok`: a command inside a running service.",
+      "- `docker compose down -v`: also delete the volumes. All data is gone.",
+      "",
+      "**Compose is for one machine:** your laptop, a test server, a small deployment. Across many machines, an orchestrator such as OpenShift takes over the same job, and adds scaling and self-healing."
+    ] },
+    { "type": "code", "title": "Compose", "text": [
+      "# docker-compose.yml (shortened from this course)",
+      "services:",
+      "  db:",
+      "    image: postgres:16",
+      "    volumes: [db:/var/lib/postgresql/data]",
+      "    healthcheck:",
+      "      test: [\"CMD-SHELL\", \"pg_isready -U tikmetok\"]",
+      "",
+      "  keycloak:",
+      "    image: quay.io/keycloak/keycloak:26.8",
+      "    command: start-dev --import-realm",
+      "    ports: [\"8081:8080\"]",
+      "",
+      "  app:",
+      "    build: ./backend",
+      "    ports: [\"8080:8080\"]",
+      "    environment:",
+      "      SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/tikmetok",
+      "    depends_on:",
+      "      db: { condition: service_healthy }",
+      "",
+      "volumes:",
+      "  db:"
+    ] },
+    { "type": "term", "text": [
+      "**Service:** one entry in docker-compose.yml; Compose runs one or more containers for it.",
+      "",
+      "**Project:** all services of one Compose file; named after the folder by default.",
+      "",
+      "**Health check:** a command Docker runs regularly to see whether a container is ready."
+    ] },
+    { "type": "source", "text": [
+      "- Docker documentation: Docker Compose overview, Compose file reference.",
+      "- Docker documentation: Control startup order in Compose."
+    ] }
+  ],
+  "quiz": {
+    "question": "You run docker compose down and then docker compose up. What happens to the database data?",
+    "answers": [
+      "It is gone, down deletes everything",
+      "It is still there, because it is in a named volume",
+      "It is restored from the image"
+    ],
+    "correct": 2,
+    "explanation": "down removes containers and the network, not named volumes. Only down -v deletes them."
+  }
+}

@@ -1,0 +1,98 @@
+{
+  "title": "Running containers: ports, settings, logs and shells",
+  "scene": {
+    "nodes": [
+      { "id": "you", "name": "Your terminal", "icon": "laptop", "x": 50, "y": 10 },
+      { "id": "engine", "name": "Docker engine", "icon": "server", "x": 17, "y": 52 },
+      { "id": "box", "name": "Container hello", "icon": "container", "x": 83, "y": 52, "state": "hidden" }
+    ],
+    "links": [["you", "engine"], ["engine", "box"], ["you", "box"]],
+    "steps": [
+      { "seconds": 6, "caption": "Every docker command goes to the Docker engine, a background service. The engine creates, starts and stops the containers." },
+      { "seconds": 7, "caption": "Settings come from outside the image: -p 8081:8080 publishes container port 8080 as port 8081, -e sets an environment variable.",
+        "messages": [{ "from": "you", "to": "engine", "text": "run -p 8081:8080 -e GREETING=Szia" }] },
+      { "seconds": 5, "caption": "The engine starts the container with these settings.",
+        "messages": [{ "from": "engine", "to": "box", "text": "start" }],
+        "state": { "box": "ok" }, "value": { "box": "GREETING=Szia" } },
+      { "seconds": 5, "caption": "Your laptop reaches it on port 8081.",
+        "messages": [{ "from": "you", "to": "box", "text": "curl :8081" }] },
+      { "seconds": 5, "caption": "Same image, different settings: the app read GREETING and answers with it.",
+        "messages": [{ "from": "box", "to": "you", "text": "Szia!" }] },
+      { "seconds": 6, "caption": "docker logs -f follows everything the app writes to its output. Containers should log to stdout, not to files.",
+        "messages": [{ "from": "you", "to": "engine", "text": "logs -f hello" }, { "from": "box", "to": "engine", "text": "stdout" }],
+        "value": { "box": "GET / 200" } },
+      { "seconds": 7, "caption": "docker exec -it hello sh opens a shell inside the running container. Look around with ls or env. Changes you make are lost with the container.",
+        "messages": [{ "from": "you", "to": "box", "text": "exec -it hello sh" }],
+        "state": { "box": "highlight" }, "value": { "box": "$ env | grep GREETING" } },
+      { "seconds": 6, "caption": "The app hits an error and exits. The container stops too: docker ps -a shows Exited (1), docker logs shows why.",
+        "state": { "box": "down" }, "value": { "box": "Exited (1)" } },
+      { "seconds": 6, "caption": "With --restart unless-stopped, the engine starts it again automatically.",
+        "messages": [{ "from": "engine", "to": "box", "text": "restart" }],
+        "state": { "box": "ok" }, "value": { "box": "restarted" } },
+      { "seconds": 7, "caption": "docker stop sends SIGTERM and waits 10 seconds before killing it. A well-behaved app finishes its open requests and exits in time.",
+        "messages": [{ "from": "you", "to": "engine", "text": "stop hello" }, { "from": "engine", "to": "box", "text": "SIGTERM" }],
+        "state": { "box": "warn" }, "value": { "box": "shutting down" } },
+      { "seconds": 5, "caption": "The container is stopped. docker rm removes it, or start it with --rm and it removes itself.",
+        "state": { "box": "hidden" } }
+    ]
+  },
+  "cards": [
+    { "type": "summary", "text": [
+      "The same image can run in many ways. `docker run` options decide how:",
+      "",
+      "- `-p host:container` publishes a port.",
+      "- `-e NAME=value` passes settings.",
+      "- `-d`, `--name`, `--rm`, `--restart` control the container's life.",
+      "",
+      "To see inside: `docker logs` and `docker exec`."
+    ] },
+    { "type": "explanation", "text": [
+      "**Configuration from outside:** build one image and pass the differences (database address, passwords, feature flags) as environment variables. Then test and production run exactly the same image. This course's app reads `SPRING_DATASOURCE_URL` this way.",
+      "",
+      "**Logs to stdout:** Docker collects a container's standard output. Platforms like OpenShift forward it to central logging. Log files inside the container are hard to reach and disappear with it.",
+      "",
+      "**exec is for looking, not fixing.** Anything changed in the shell is gone when the container is replaced. Fix the image instead.",
+      "",
+      "**Stopping gracefully:** `docker stop` sends SIGTERM, then SIGKILL after 10 seconds (`-t` changes this). The app should stop accepting work, finish what it has and exit. Spring Boot supports this with `server.shutdown=graceful`.",
+      "",
+      "**Restart policies:** `no` (default), `on-failure`, `unless-stopped`, `always`. On a single machine this keeps a service alive; on a cluster the platform does it."
+    ] },
+    { "type": "code", "title": "Commands", "text": [
+      "docker run -d --name hello \\",
+      "  -p 8081:8080 \\",
+      "  -e GREETING=Szia \\",
+      "  --restart unless-stopped \\",
+      "  hello:1.0",
+      "",
+      "docker logs -f hello            # follow output (Ctrl+C to quit)",
+      "docker exec -it hello sh        # shell inside the container",
+      "docker ps -a                    # also stopped containers",
+      "docker inspect hello            # all settings, as JSON",
+      "docker stop -t 30 hello         # SIGTERM, kill after 30 s",
+      "docker rm hello",
+      "",
+      "docker run --rm -it hello:1.0 sh   # throwaway container"
+    ] },
+    { "type": "term", "text": [
+      "**Docker engine (daemon):** the background service that builds images and runs containers; the `docker` command talks to it.",
+      "",
+      "**Environment variable:** a name=value setting passed to a process; the usual way to configure containers.",
+      "",
+      "**SIGTERM / SIGKILL:** the polite \"please stop\" signal / the forced stop that can't be ignored."
+    ] },
+    { "type": "source", "text": [
+      "- Docker documentation: docker run, docker exec, docker logs reference.",
+      "- Docker documentation: Start containers automatically (restart policies)."
+    ] }
+  ],
+  "quiz": {
+    "question": "The same image must use a different database in test and in production. What is the usual way?",
+    "answers": [
+      "Build a separate image for each environment",
+      "Pass the database address as an environment variable with -e",
+      "Change it with docker exec after the container starts"
+    ],
+    "correct": 2,
+    "explanation": "One image everywhere, settings from outside. Separate images drift apart, and changes made with exec are lost."
+  }
+}

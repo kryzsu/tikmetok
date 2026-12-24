@@ -1,0 +1,114 @@
+{
+  "title": "Autoscaling request-based services: follow the load",
+  "scene": {
+    "nodes": [
+      { "id": "users", "name": "Customers", "icon": "phone", "x": 50, "y": 8 },
+      { "id": "lb", "name": "Load balancer", "icon": "balancer", "x": 50, "y": 31 },
+      { "id": "a", "name": "Server A", "icon": "server", "x": 17, "y": 62, "value": "CPU 40%" },
+      { "id": "b", "name": "Server B", "icon": "server", "x": 50, "y": 62, "value": "CPU 40%" },
+      { "id": "c", "name": "Server C", "icon": "server", "x": 83, "y": 62, "state": "hidden" },
+      { "id": "scaler", "name": "Autoscaler", "icon": "server", "x": 85, "y": 31, "value": "target CPU 60%" }
+    ],
+    "links": [["users", "lb"], ["lb", "a"], ["lb", "b"], ["lb", "c"], ["a", "scaler"], ["b", "scaler"], ["c", "scaler"]],
+    "steps": [
+      { "seconds": 6, "caption": "Two HTTP servers behind a load balancer. The autoscaler keeps average CPU near a target: 60%." },
+      { "seconds": 5, "caption": "A sale starts. Many more requests arrive, and both servers get busy.",
+        "messages": [{ "from": "users", "to": "lb", "text": "many requests" }, { "from": "lb", "to": "a", "text": "requests" }, { "from": "lb", "to": "b", "text": "requests" }],
+        "state": { "a": "warn", "b": "warn" }, "value": { "a": "CPU 90%", "b": "CPU 90%" } },
+      { "seconds": 6, "caption": "Measure: every few seconds the servers report their load to the autoscaler.",
+        "messages": [{ "from": "a", "to": "scaler", "text": "CPU 90%" }, { "from": "b", "to": "scaler", "text": "CPU 90%" }],
+        "value": { "scaler": "avg 90% > 60%" }, "state": { "scaler": "warn" } },
+      { "seconds": 7, "caption": "Decide: 2 servers × 90% ÷ 60% = 3 servers needed. The autoscaler starts Server C.",
+        "messages": [{ "from": "scaler", "to": "c", "text": "start" }],
+        "state": { "c": "highlight", "scaler": "ok" }, "value": { "c": "starting…", "scaler": "want 3" }, "linkState": { "lb-c": "hidden" } },
+      { "seconds": 6, "caption": "C needs time to boot. Only when its health check passes does the load balancer send it traffic.",
+        "messages": [{ "from": "lb", "to": "c", "text": "/health" }, { "from": "c", "to": "lb", "text": "ready" }],
+        "linkState": { "lb-c": "" }, "value": { "c": "CPU 0%" } },
+      { "seconds": 6, "caption": "Now three servers share the load, and CPU drops back near the target.",
+        "messages": [{ "from": "lb", "to": "a", "text": "1" }, { "from": "lb", "to": "b", "text": "2" }, { "from": "lb", "to": "c", "text": "3" }],
+        "state": { "a": "ok", "b": "ok", "c": "ok" }, "value": { "a": "CPU 60%", "b": "CPU 60%", "c": "CPU 60%", "scaler": "avg 60% ✓" } },
+      { "seconds": 6, "caption": "Night comes. Traffic falls and the servers are mostly idle.",
+        "messages": [{ "from": "a", "to": "scaler", "text": "CPU 15%" }, { "from": "b", "to": "scaler", "text": "CPU 15%" }, { "from": "c", "to": "scaler", "text": "CPU 15%" }],
+        "value": { "a": "CPU 15%", "b": "CPU 15%", "c": "CPU 15%", "scaler": "avg 15% < 60%" } },
+      { "seconds": 7, "caption": "Scale in, carefully: first the load balancer stops sending C new requests, and C finishes the ones it has.",
+        "linkState": { "lb-c": "broken" }, "state": { "c": "warn" }, "value": { "c": "draining", "scaler": "want 2 (min)" } },
+      { "seconds": 6, "caption": "Then C is stopped. The minimum of two servers stays, so one crash can't take the service down.",
+        "messages": [{ "from": "scaler", "to": "c", "text": "stop" }],
+        "state": { "c": "hidden" }, "value": { "a": "CPU 22%", "b": "CPU 22%", "scaler": "target CPU 60%" } }
+    ]
+  },
+  "cards": [
+    { "type": "summary", "text": [
+      "**Request-based services** (HTTP APIs, web servers) are scaled by the **load on the servers**: CPU, requests per second or response time.",
+      "",
+      "The autoscaler runs a loop:",
+      "",
+      "1. **Measure** the load of every server.",
+      "2. **Decide** how many servers are needed.",
+      "3. **Act:** start or stop servers; the load balancer adds or removes them."
+    ] },
+    { "type": "explanation", "text": [
+      "**The formula** used by most autoscalers (OpenShift's HorizontalPodAutoscaler too):",
+      "",
+      "`desired = ceil(current × measured ÷ target)`",
+      "",
+      "2 servers at 90% with a 60% target → ceil(2 × 90 ÷ 60) = 3.",
+      "",
+      "**Why the target is not 100%:** a new server takes time to boot, often a minute or more. The headroom absorbs the growth meanwhile. A user waiting for an HTTP response can't wait that long.",
+      "",
+      "**Scale in slowly, scale out fast.** If the autoscaler reacts to every small dip, it starts and stops servers all the time (flapping). Autoscalers wait for a stabilisation window, such as 5 minutes, before removing servers.",
+      "",
+      "**Drain before stopping:** remove the server from the load balancer, let open requests finish, then stop it. Otherwise users get errors.",
+      "",
+      "**Keep a minimum** of two or more servers for fault tolerance, and a maximum to cap the bill.",
+      "",
+      "This only works for **stateless** servers: any new server must be able to serve any request."
+    ] },
+    { "type": "code", "title": "OpenShift", "text": [
+      "# Quick way, from the command line:",
+      "oc autoscale deployment/shop-api --min=2 --max=10 --cpu-percent=60",
+      "",
+      "# As a resource, with a slower scale-in (oc apply -f hpa.yaml):",
+      "apiVersion: autoscaling/v2",
+      "kind: HorizontalPodAutoscaler",
+      "metadata:",
+      "  name: shop-api",
+      "spec:",
+      "  scaleTargetRef:",
+      "    apiVersion: apps/v1",
+      "    kind: Deployment",
+      "    name: shop-api",
+      "  minReplicas: 2",
+      "  maxReplicas: 10",
+      "  metrics:",
+      "    - type: Resource",
+      "      resource:",
+      "        name: cpu",
+      "        target:",
+      "          type: Utilization",
+      "          averageUtilization: 60",
+      "  behavior:",
+      "    scaleDown:",
+      "      stabilizationWindowSeconds: 300"
+    ] },
+    { "type": "term", "text": [
+      "**Scale out / scale in:** add / remove machines (horizontal scaling).",
+      "",
+      "**Target utilisation:** the load level the autoscaler tries to keep, leaving headroom for spikes.",
+      "",
+      "**Draining:** letting a server finish its open requests while it gets no new ones.",
+      "",
+      "**Flapping:** starting and stopping servers back and forth because the autoscaler reacts too quickly."
+    ] },
+    { "type": "source", "text": [
+      "- Red Hat OpenShift documentation: Automatically scaling pods with the horizontal pod autoscaler.",
+      "- AWS documentation: Target tracking scaling policies for Amazon EC2 Auto Scaling."
+    ] }
+  ],
+  "quiz": {
+    "question": "Three servers run at 80% CPU. The target is 60%. How many servers does the autoscaler want?",
+    "answers": ["3", "4", "5"],
+    "correct": 2,
+    "explanation": "ceil(3 × 80 ÷ 60) = ceil(4) = 4 servers. Then each runs at about 60%."
+  }
+}

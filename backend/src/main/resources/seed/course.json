@@ -3,9 +3,12 @@
   "title": "Distributed Applications",
   "quizEvery": 3,
   "chapters": [
-    { "title": "Why distribute?", "lessons": ["01-why-distribute", "07-load-balancer"] },
+    { "title": "Why distribute?", "lessons": ["01-why-distribute", "21-tiers-dental-practice", "07-load-balancer", "22-p2p", "23-hybrid-p2p"] },
     { "title": "Failures on the network", "lessons": ["02-lost-response", "03-idempotency"] },
     { "title": "Data on several machines", "lessons": ["04-cap", "06-lost-update"] },
-    { "title": "Transactions", "lessons": ["05-saga"] }
+    { "title": "Transactions", "lessons": ["05-saga"] },
+    { "title": "Messaging with Kafka", "lessons": ["08-kafka-at-most-once", "09-kafka-at-least-once"] },
+    { "title": "Containers with Docker", "lessons": ["16-docker-first-container", "17-docker-run-options", "12-docker-image-container", "19-docker-publish", "20-docker-pull-run", "13-docker-layers", "14-docker-volumes", "15-docker-networking", "18-docker-compose"] },
+    { "title": "Autoscaling", "lessons": ["10-autoscale-requests", "11-autoscale-events"] }
   ]
 }

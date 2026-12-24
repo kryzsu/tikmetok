@@ -1,0 +1,103 @@
+{
+  "title": "Pull and run an image on a server",
+  "scene": {
+    "nodes": [
+      { "id": "registry", "name": "Registry quay.io", "icon": "warehouse", "x": 50, "y": 10, "value": "myteam/hello: 1.0" },
+      { "id": "host", "name": "Server (amd64)", "icon": "server", "x": 50, "y": 42 },
+      { "id": "image", "name": "Local image", "icon": "image", "x": 17, "y": 76, "state": "hidden" },
+      { "id": "box", "name": "Container", "icon": "container", "x": 83, "y": 76, "state": "hidden" }
+    ],
+    "links": [["registry", "host"], ["host", "image"], ["host", "box"]],
+    "steps": [
+      { "seconds": 6, "caption": "A server should run the app. It has Docker installed, but not the image." },
+      { "seconds": 7, "caption": "The repository is private, so the server logs in first, with a read-only robot account. It may pull, but never push.",
+        "messages": [{ "from": "host", "to": "registry", "text": "login (read-only)" }] },
+      { "seconds": 6, "caption": "docker pull downloads the image layers and stores them on the server.",
+        "messages": [{ "from": "registry", "to": "host", "text": "pull hello:1.0" }],
+        "state": { "image": "ok" }, "value": { "image": "hello:1.0 (arm64)" } },
+      { "seconds": 7, "caption": "docker run starts a container from the local copy, and it fails at once: exec format error.",
+        "messages": [{ "from": "host", "to": "box", "text": "docker run" }],
+        "state": { "box": "down" }, "value": { "box": "exec format error" } },
+      { "seconds": 7, "caption": "The image was built on an Apple-silicon Mac for arm64, but this server is amd64. The developer rebuilds it for both platforms and pushes again.",
+        "state": { "image": "warn", "registry": "highlight" }, "value": { "registry": "1.0: amd64 + arm64" } },
+      { "seconds": 6, "caption": "The server pulls again. The registry hands out the variant that matches the server's CPU.",
+        "messages": [{ "from": "registry", "to": "host", "text": "pull hello:1.0" }],
+        "state": { "image": "ok", "registry": "ok", "box": "hidden" }, "value": { "image": "hello:1.0 (amd64)", "box": "" } },
+      { "seconds": 6, "caption": "Now the container starts and runs.",
+        "messages": [{ "from": "host", "to": "box", "text": "docker run -d -p 80:8080" }],
+        "state": { "box": "ok" }, "value": { "box": "running 1.0" } },
+      { "seconds": 7, "caption": "Version 1.1 is pushed. The running container does not change by itself: pull 1.1, stop and remove the old container, run a new one.",
+        "messages": [{ "from": "registry", "to": "host", "text": "pull hello:1.1" }],
+        "state": { "box": "highlight" }, "value": { "registry": "myteam/hello: 1.0, 1.1", "image": "hello:1.1", "box": "running 1.1" } },
+      { "seconds": 7, "caption": "To run exactly what was tested, refer to the digest instead of a tag. A tag can be moved; the digest always means the same bytes.",
+        "state": { "box": "ok" }, "value": { "image": "hello@sha256:4f2a…" } },
+      { "seconds": 6, "caption": "Old images pile up and fill the disk. docker image prune removes the ones no container uses.",
+        "messages": [{ "from": "host", "to": "image", "text": "docker image prune" }],
+        "value": { "image": "1.0 removed" } }
+    ]
+  },
+  "cards": [
+    { "type": "summary", "text": [
+      "On any machine that should run the image:",
+      "",
+      "1. `docker login` if the repository is private (read-only credentials).",
+      "2. `docker pull quay.io/myteam/hello:1.1`",
+      "3. `docker run -d … quay.io/myteam/hello:1.1`",
+      "",
+      "Updating means: pull the new version, replace the container."
+    ] },
+    { "type": "explanation", "text": [
+      "**Pull is optional:** `docker run` pulls by itself when the image is missing. But if an older image with the same tag is already there, it uses that one. Run `docker pull` first, or `docker run --pull always`, to get the newest.",
+      "",
+      "**exec format error** means the image was built for a different CPU type. Check with `docker image inspect --format '{{.Architecture}}' <image>` and build multi-platform images (`docker buildx build --platform linux/amd64,linux/arm64`).",
+      "",
+      "**Containers don't update themselves.** A new image in the registry changes nothing on the server until you replace the container. On one server, `docker compose pull && docker compose up -d` does it. OpenShift does it with a rolling update of the Deployment, one pod after another.",
+      "",
+      "**Pin versions:** never run `latest` in production. Use a version tag, or the digest (`hello@sha256:…`) when you must be sure it is exactly the tested image.",
+      "",
+      "**Pull credentials:** servers use read-only robot accounts. In OpenShift these are stored as a pull secret and linked to the service account.",
+      "",
+      "**Disk space:** every version stays on disk until removed. `docker image prune` (unused, untagged) or `docker image prune -a` (all unused) frees it."
+    ] },
+    { "type": "code", "title": "Commands", "text": [
+      "docker login quay.io                       # robot account, read-only",
+      "docker pull quay.io/myteam/hello:1.1",
+      "docker run -d --name hello --restart unless-stopped \\",
+      "  -p 80:8080 quay.io/myteam/hello:1.1",
+      "",
+      "# update to a new version",
+      "docker pull quay.io/myteam/hello:1.2",
+      "docker rm -f hello",
+      "docker run -d --name hello -p 80:8080 quay.io/myteam/hello:1.2",
+      "",
+      "# exactly the tested image",
+      "docker run -d quay.io/myteam/hello@sha256:4f2a…",
+      "",
+      "docker image prune -a                      # remove unused images"
+    ] },
+    { "type": "term", "text": [
+      "**Pull:** download an image's layers from a registry into the local image store.",
+      "",
+      "**Platform / architecture:** the CPU type an image is built for, such as `linux/amd64` or `linux/arm64`.",
+      "",
+      "**Multi-platform image:** one tag that contains variants for several platforms; each machine pulls the one that fits.",
+      "",
+      "**Pull secret:** stored registry credentials that a cluster uses to pull private images."
+    ] },
+    { "type": "source", "text": [
+      "- Docker documentation: docker image pull, docker container run (--pull), docker image prune.",
+      "- Docker documentation: Multi-platform images.",
+      "- Red Hat OpenShift documentation: Using image pull secrets."
+    ] }
+  ],
+  "quiz": {
+    "question": "Production must run exactly the image that passed testing. How should the server refer to it?",
+    "answers": [
+      "quay.io/myteam/hello:latest",
+      "quay.io/myteam/hello:1.1",
+      "quay.io/myteam/hello@sha256:4f2a…"
+    ],
+    "correct": 3,
+    "explanation": "Tags can be moved to other content, latest even on every push. The digest is the hash of the content, so it always means the same bytes."
+  }
+}
