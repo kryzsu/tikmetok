@@ -1,0 +1,37 @@
+spring:
+  application:
+    name: tikmetok
+  datasource:
+    url: jdbc:postgresql://localhost:5432/tikmetok
+    username: tikmetok
+    password: tikmetok
+  servlet:
+    multipart:
+      max-file-size: 500MB
+      max-request-size: 500MB
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          # Tokens are issued for the address the browser sees. Keys may be fetched
+          # from a different (internal) address, see docker-compose.yml.
+          issuer-uri: ${tikmetok.auth-url}
+          jwk-set-uri: ${tikmetok.auth-url}/protocol/openid-connect/certs
+
+tikmetok:
+  # Keycloak realm as the browser reaches it
+  auth-url: http://localhost:8081/realms/tikmetok
+  client-id: tikmetok-web
+  # Uploaded and processed videos live here
+  media-dir: ./data/media
+  ffmpeg: ffmpeg
+  worker:
+    poll-ms: 2000
+    max-attempts: 3
+    stuck-after-minutes: 30
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health

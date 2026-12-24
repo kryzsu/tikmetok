@@ -1,0 +1,61 @@
+{
+  "title": "CAP: when the link breaks, you must choose",
+  "scene": {
+    "nodes": [
+      { "id": "anna", "name": "Anna", "icon": "phone", "x": 20, "y": 10 },
+      { "id": "ben", "name": "Ben", "icon": "phone", "x": 80, "y": 10 },
+      { "id": "r1", "name": "Budapest", "icon": "database", "x": 20, "y": 68, "value": "stock: 2" },
+      { "id": "r2", "name": "Vienna", "icon": "database", "x": 80, "y": 68, "value": "stock: 2" }
+    ],
+    "links": [["anna", "r1"], ["ben", "r2"], ["r1", "r2"]],
+    "steps": [
+      { "seconds": 5, "caption": "The same stock in two cities, as two copies. Anna buys one.",
+        "messages": [{ "from": "anna", "to": "r1", "text": "buy 1" }], "value": { "r1": "stock: 1" } },
+      { "seconds": 5, "caption": "The two copies sync and show the same number again.",
+        "messages": [{ "from": "r1", "to": "r2", "text": "1 left" }], "value": { "r2": "stock: 1" } },
+      { "seconds": 5, "caption": "The network between the cities breaks. This is a partition. Both machines work, they just can't see each other.",
+        "linkState": { "r1-r2": "broken" } },
+      { "seconds": 5, "caption": "Anna buys the last item. Vienna doesn't know.",
+        "messages": [{ "from": "anna", "to": "r1", "text": "buy 1" }], "value": { "r1": "stock: 0" }, "state": { "r2": "warn" } },
+      { "seconds": 5, "caption": "Ben wants one too. What should Vienna answer?",
+        "messages": [{ "from": "ben", "to": "r2", "text": "any left?" }] },
+      { "seconds": 6, "caption": "Option one: answer with the old data. It stays available, but sells something that's gone.",
+        "messages": [{ "from": "r2", "to": "ben", "text": "yes, 1 left" }] },
+      { "seconds": 6, "caption": "Option two: return an error until it can sync. It's never wrong, but Ben can't buy.",
+        "messages": [{ "from": "r2", "to": "ben", "text": "try later" }] },
+      { "seconds": 5, "caption": "During a partition there is no third way: consistency or availability." }
+    ]
+  },
+  "cards": [
+    { "type": "summary", "text": [
+      "If the network splits in two, a system can't be both consistent and available.",
+      "",
+      "- **CP:** would rather fail than return wrong data. Example: an account balance.",
+      "- **AP:** would rather answer, even with stale data. Example: a like counter."
+    ] },
+    { "type": "explanation", "text": [
+      "The popular \"pick two out of three\" is misleading. We don't choose partitions, they happen. We only choose how the system behaves **while** one lasts.",
+      "",
+      "Without a partition you get both. The question is then a different one: do we wait for the copies (slower, fresh data) or not (faster, possibly stale)?",
+      "",
+      "The choice can differ per operation: in a web shop, product descriptions can be AP, while payment should lean towards CP."
+    ] },
+    { "type": "term", "text": [
+      "**C, consistency:** every read sees the latest write (more precisely, linearizability).",
+      "",
+      "**A, availability:** every working node gives a real answer.",
+      "",
+      "**P, partition tolerance:** the system keeps working even when messages between nodes are lost."
+    ] },
+    { "type": "source", "text": [
+      "- Eric Brewer: CAP Twelve Years Later, IEEE Computer, 2012.",
+      "- Seth Gilbert, Nancy Lynch: proof of the CAP conjecture, 2002."
+    ] }
+  ],
+  "quiz": {
+    "question": "During a partition, a system that stores bank balances returns an error instead of old data. What did it choose?",
+    "answers": ["Availability (AP)", "Consistency (CP)", "Both, because it was designed well"],
+    "correct": 2,
+    "explanation": "It would rather not answer than show a wrong balance."
+  }
+}

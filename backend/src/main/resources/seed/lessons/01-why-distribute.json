@@ -1,0 +1,58 @@
+{
+  "title": "Why isn't one machine enough?",
+  "scene": {
+    "nodes": [
+      { "id": "customers", "name": "Customers", "icon": "phone", "x": 50, "y": 10 },
+      { "id": "lb", "name": "Load balancer", "icon": "balancer", "x": 50, "y": 42, "state": "hidden" },
+      { "id": "a", "name": "Server A", "icon": "server", "x": 17, "y": 78, "state": "hidden" },
+      { "id": "b", "name": "Server B", "icon": "server", "x": 50, "y": 78 },
+      { "id": "c", "name": "Server C", "icon": "server", "x": 83, "y": 78, "state": "hidden" }
+    ],
+    "links": [["customers", "b"], ["customers", "lb"], ["lb", "a"], ["lb", "b"], ["lb", "c"]],
+    "steps": [
+      { "seconds": 5, "caption": "A web shop with a single server. While there are few customers, this is the simplest good solution.",
+        "messages": [{ "from": "customers", "to": "b", "text": "add to cart" }], "value": { "b": "load 20%" } },
+      { "seconds": 5, "caption": "A sale starts. Requests surge and the machine hits its limit.",
+        "messages": [{ "from": "customers", "to": "b", "text": "lots of requests" }], "state": { "b": "warn" }, "value": { "b": "load 100%" } },
+      { "seconds": 5, "caption": "The server goes down and takes the whole shop with it. It was a single point of failure.",
+        "state": { "b": "down" }, "value": { "b": "" } },
+      { "seconds": 5, "caption": "Let's get more machines and put a load balancer in front of them.",
+        "linkState": { "customers-b": "hidden" }, "state": { "lb": "highlight", "a": "ok", "b": "ok", "c": "ok" } },
+      { "seconds": 5, "caption": "Requests are spread out. When traffic grows, we add another machine.",
+        "messages": [
+          { "from": "lb", "to": "a", "text": "1" },
+          { "from": "lb", "to": "b", "text": "2" },
+          { "from": "lb", "to": "c", "text": "3" }
+        ], "value": { "a": "33%", "b": "33%", "c": "33%" } },
+      { "seconds": 6, "caption": "If one machine fails now, the other two take over its work. The shop stays open.",
+        "state": { "c": "down" }, "value": { "a": "50%", "b": "50%", "c": "" } },
+      { "seconds": 6, "caption": "The price: the machines talk over a network, and networks fail. The rest of the course is about that.",
+        "state": { "lb": "warn" } }
+    ]
+  },
+  "cards": [
+    { "type": "summary", "text": [
+      "There are two main reasons to spread a system across machines:",
+      "",
+      "- **Scaling:** more machines can handle more requests.",
+      "- **Fault tolerance:** losing one machine doesn't stop everything.",
+      "",
+      "In return, the parts of the system reach each other over an unreliable network."
+    ] },
+    { "type": "explanation", "text": [
+      "**Vertical scaling:** buy a bigger machine. It's simple, but it has an upper limit, and you still have just one machine.",
+      "",
+      "**Horizontal scaling:** buy more machines. This is easy when servers are stateless, meaning any machine can serve any request. That's why sessions and carts move to a shared store.",
+      "",
+      "The load balancer can be a single point of failure too, so in production there is more than one."
+    ] },
+    { "type": "term", "text": "**Single point of failure:** a component whose failure brings down the whole system." },
+    { "type": "source", "text": "Martin Kleppmann: Designing Data-Intensive Applications, chapter 1 (reliability, scalability, maintainability)." }
+  ],
+  "quiz": {
+    "question": "What lets the load balancer send a request to any server?",
+    "answers": ["All servers run on identical hardware", "Servers don't keep session data to themselves", "The client knows how many servers there are"],
+    "correct": 2,
+    "explanation": "If the cart lives only in one machine's memory, the others can't see it. Stateless servers don't have this problem."
+  }
+}

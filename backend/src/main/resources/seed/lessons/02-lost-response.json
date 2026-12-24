@@ -1,0 +1,61 @@
+{
+  "title": "Was the request lost, or just the response?",
+  "scene": {
+    "nodes": [
+      { "id": "orders", "name": "Orders", "icon": "server", "x": 50, "y": 12 },
+      { "id": "payments", "name": "Payments", "icon": "card", "x": 50, "y": 76, "value": "charged: €0" }
+    ],
+    "links": [["orders", "payments"]],
+    "steps": [
+      { "seconds": 5, "caption": "The order service asks for a payment: charge €100.",
+        "messages": [{ "from": "orders", "to": "payments", "text": "charge €100" }], "value": { "payments": "charged: €100" } },
+      { "seconds": 4, "caption": "The response arrives and all is well. This is the happy path.",
+        "messages": [{ "from": "payments", "to": "orders", "text": "done" }], "state": { "orders": "highlight" } },
+      { "seconds": 5, "caption": "Second case: the request is lost on the way. Nothing was charged.",
+        "messages": [{ "from": "orders", "to": "payments", "text": "charge €100", "lost": true }], "state": { "orders": "ok" }, "value": { "payments": "charged: €0" } },
+      { "seconds": 5, "caption": "All the order service sees is that no response came. The call times out.",
+        "state": { "orders": "warn" }, "value": { "orders": "timeout" } },
+      { "seconds": 5, "caption": "Third case: the request arrives and the money is charged…",
+        "messages": [{ "from": "orders", "to": "payments", "text": "charge €100" }], "state": { "orders": "ok" }, "value": { "payments": "charged: €100", "orders": "" } },
+      { "seconds": 5, "caption": "…but the response is lost.",
+        "messages": [{ "from": "payments", "to": "orders", "text": "done", "lost": true }] },
+      { "seconds": 6, "caption": "The order service sees exactly the same thing: a timeout. It can't tell the two cases apart.",
+        "state": { "orders": "warn" }, "value": { "orders": "timeout" } },
+      { "seconds": 6, "caption": "If it blindly retries, the customer pays twice.",
+        "messages": [{ "from": "orders", "to": "payments", "text": "charge €100 again" }], "state": { "payments": "warn" }, "value": { "payments": "charged: €200" } }
+    ]
+  },
+  "cards": [
+    { "type": "summary", "text": [
+      "A timeout doesn't mean the operation didn't run. It means we **don't know** whether it ran.",
+      "",
+      "So retrying is only safe when running the operation twice does no harm."
+    ] },
+    { "type": "explanation", "text": [
+      "When no response arrives, one of four things may have happened:",
+      "",
+      "- the request was lost",
+      "- the server crashed while processing it",
+      "- the response was lost",
+      "- the response is just late",
+      "",
+      "From the outside, all four look the same. Wait longer between each retry, with a little randomness, so that clients don't all hit an overloaded server at once."
+    ] },
+    { "type": "code", "text": [
+      "for attempt in range(4):",
+      "    try:",
+      "        return pay(order, timeout=2)",
+      "    except Timeout:",
+      "        delay = min(10, 0.2 * 2 ** attempt)",
+      "        sleep(random.uniform(0, delay))",
+      "raise PaymentUncertain(order)"
+    ] },
+    { "type": "source", "text": "Martin Kleppmann: Designing Data-Intensive Applications, chapter 8 (first edition), on unreliable networks." }
+  ],
+  "quiz": {
+    "question": "Your payment call timed out. What do you know for sure?",
+    "answers": ["The charge did not happen", "The charge happened, only the response was lost", "Only that no response arrived in time"],
+    "correct": 3,
+    "explanation": "From the caller's side, a lost request and a lost response look the same."
+  }
+}

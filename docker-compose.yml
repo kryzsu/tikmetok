@@ -1,0 +1,46 @@
+# The whole system on one machine:
+#   docker compose up --build
+# then open http://localhost:8080 (users: student/student, teacher/teacher).
+# For backend development run only db and keycloak, and the app with Maven (see README).
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: tikmetok
+      POSTGRES_USER: tikmetok
+      POSTGRES_PASSWORD: tikmetok
+    ports: ["5432:5432"]
+    volumes: [db:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tikmetok"]
+      interval: 3s
+      retries: 20
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8
+    command: start-dev --import-realm
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: admin
+      # Tokens name the address the browser uses, also when the app fetches keys inside Docker
+      KC_HOSTNAME: http://localhost:8081
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+    ports: ["8081:8080"]
+    volumes: ["./keycloak:/opt/keycloak/data/import:ro"]
+
+  app:
+    build: ./backend
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/tikmetok
+      TIKMETOK_AUTH_URL: http://localhost:8081/realms/tikmetok
+      SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWK_SET_URI: http://keycloak:8080/realms/tikmetok/protocol/openid-connect/certs
+      TIKMETOK_MEDIA_DIR: /data/media
+    ports: ["8080:8080"]
+    volumes: [media:/data/media]
+    depends_on:
+      db: { condition: service_healthy }
+      keycloak: { condition: service_started }
+
+volumes:
+  db:
+  media:

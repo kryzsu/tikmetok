@@ -1,0 +1,63 @@
+{
+  "title": "Saga: a transaction across services",
+  "scene": {
+    "nodes": [
+      { "id": "orders", "name": "Orders", "icon": "server", "x": 50, "y": 10, "value": "in progress" },
+      { "id": "warehouse", "name": "Warehouse", "icon": "warehouse", "x": 16, "y": 76 },
+      { "id": "payments", "name": "Payments", "icon": "card", "x": 50, "y": 76 },
+      { "id": "shipping", "name": "Shipping", "icon": "truck", "x": 84, "y": 76 }
+    ],
+    "links": [["orders", "warehouse"], ["orders", "payments"], ["orders", "shipping"]],
+    "steps": [
+      { "seconds": 6, "caption": "One order touches three services, each with its own database. There is no shared transaction to roll back." },
+      { "seconds": 5, "caption": "Step 1: the warehouse reserves an item and commits it locally.",
+        "messages": [{ "from": "orders", "to": "warehouse", "text": "reserve" }], "state": { "warehouse": "highlight" }, "value": { "warehouse": "reserved" } },
+      { "seconds": 5, "caption": "Step 2: the payment service charges the money.",
+        "messages": [{ "from": "orders", "to": "payments", "text": "charge" }], "state": { "payments": "highlight" }, "value": { "payments": "charged" } },
+      { "seconds": 5, "caption": "Step 3: shipping refuses, it doesn't deliver to this address.",
+        "messages": [{ "from": "orders", "to": "shipping", "text": "deliver" }], "state": { "shipping": "warn" }, "value": { "shipping": "refused" } },
+      { "seconds": 5, "caption": "The earlier steps are already final. So each one has an opposite action, run in reverse order.",
+        "state": { "orders": "warn" }, "value": { "orders": "undoing" } },
+      { "seconds": 5, "caption": "First the money goes back.",
+        "messages": [{ "from": "orders", "to": "payments", "text": "refund" }], "state": { "payments": "ok" }, "value": { "payments": "refunded" } },
+      { "seconds": 5, "caption": "Then the warehouse releases the item.",
+        "messages": [{ "from": "orders", "to": "warehouse", "text": "release" }], "state": { "warehouse": "ok" }, "value": { "warehouse": "released" } },
+      { "seconds": 6, "caption": "The system is in order again, but the in-between state was visible. The customer's statement shows both the charge and the refund.",
+        "state": { "orders": "ok" }, "value": { "orders": "cancelled" } }
+    ]
+  },
+  "cards": [
+    { "type": "summary", "text": [
+      "A **saga** is a series of local transactions. If one fails, the earlier ones are offset by opposite actions, called **compensations**.",
+      "",
+      "It doesn't erase the past, it balances it out."
+    ] },
+    { "type": "explanation", "text": [
+      "**Orchestration:** one service decides who goes next. That's what you saw in the animation. It's easy to follow, but the orchestrator knows a lot about the others.",
+      "",
+      "**Choreography:** everyone reacts to events. The services are more loosely coupled, but the whole flow is harder to see.",
+      "",
+      "Compensations must be idempotent, because they may need retrying too. Put anything that can't be undone, such as sending an email, last."
+    ] },
+    { "type": "code", "text": [
+      "done = []",
+      "try:",
+      "    for step in [reserve, charge, ship]:",
+      "        step.run(order)",
+      "        done.append(step)",
+      "except StepFailed:",
+      "    for step in reversed(done):",
+      "        step.compensate(order)",
+      "",
+      "# In production, keep 'done' in a database,",
+      "# so the saga can resume after a crash."
+    ] },
+    { "type": "source", "text": "Hector Garcia-Molina, Kenneth Salem: Sagas, ACM SIGMOD, 1987." }
+  ],
+  "quiz": {
+    "question": "How is compensation different from a database ROLLBACK?",
+    "answers": ["It isn't, it's just slower", "It's a new action that offsets an effect others could already see", "It removes every trace of the earlier steps"],
+    "correct": 2,
+    "explanation": "The earlier steps are final and others may have seen them, so only a new action can put things right."
+  }
+}

@@ -1,0 +1,65 @@
+{
+  "title": "Idempotency: asking twice is fine",
+  "scene": {
+    "nodes": [
+      { "id": "orders", "name": "Orders", "icon": "server", "x": 50, "y": 10 },
+      { "id": "payments", "name": "Payments", "icon": "card", "x": 50, "y": 46 },
+      { "id": "keys", "name": "Seen keys", "icon": "database", "x": 20, "y": 80, "value": "empty" },
+      { "id": "account", "name": "Charges", "icon": "database", "x": 80, "y": 80, "value": "€0" }
+    ],
+    "links": [["orders", "payments"], ["payments", "keys"], ["payments", "account"]],
+    "steps": [
+      { "seconds": 5, "caption": "The order service gives every payment a unique key. This one is K7.",
+        "messages": [{ "from": "orders", "to": "payments", "text": "€100, K7" }] },
+      { "seconds": 5, "caption": "The payment service checks: have I seen K7? No, this is a new request.",
+        "messages": [{ "from": "payments", "to": "keys", "text": "K7?" }] },
+      { "seconds": 5, "caption": "It charges the money and records the key in the same transaction.",
+        "messages": [{ "from": "payments", "to": "account", "text": "charge" }, { "from": "payments", "to": "keys", "text": "K7 done" }],
+        "value": { "account": "€100", "keys": "K7: done" } },
+      { "seconds": 5, "caption": "The response is lost, and the order service sees a timeout.",
+        "messages": [{ "from": "payments", "to": "orders", "text": "done", "lost": true }], "state": { "orders": "warn" } },
+      { "seconds": 5, "caption": "It retries with the same key.",
+        "messages": [{ "from": "orders", "to": "payments", "text": "€100, K7" }] },
+      { "seconds": 5, "caption": "K7 is already on the list, so there is no second charge.",
+        "messages": [{ "from": "payments", "to": "keys", "text": "K7?" }], "state": { "keys": "highlight" } },
+      { "seconds": 6, "caption": "It returns the earlier result. The customer paid once, and the order service knows it worked.",
+        "messages": [{ "from": "payments", "to": "orders", "text": "done" }], "state": { "orders": "highlight" } }
+    ]
+  },
+  "cards": [
+    { "type": "summary", "text": [
+      "An operation is **idempotent** if running it several times has the same effect as running it once.",
+      "",
+      "Operations that aren't naturally idempotent can be made so with a unique key."
+    ] },
+    { "type": "explanation", "text": [
+      "**Naturally idempotent:** `PUT /cart/7` with the full contents, or a delete.",
+      "",
+      "**Not idempotent:** \"charge €100\", \"add one more\".",
+      "",
+      "Two details matter:",
+      "",
+      "- The **caller** creates the key and keeps it when retrying.",
+      "- The key and the effect go into the database in **one transaction**. Otherwise, after a crash between the two, we again don't know what happened."
+    ] },
+    { "type": "code", "title": "SQL", "text": [
+      "BEGIN;",
+      "INSERT INTO payment_key (key, result)",
+      "VALUES ('K7', 'done')",
+      "ON CONFLICT (key) DO NOTHING;",
+      "",
+      "-- 1 row inserted: new request, go on and charge",
+      "-- 0 rows: seen before, return the saved result",
+      "UPDATE account SET balance = balance - 100",
+      "WHERE id = 42;",
+      "COMMIT;"
+    ] },
+    { "type": "term", "text": "**Idempotency key:** a unique identifier created by the caller, such as a UUID. The server uses it to recognise that the same request has arrived again." }
+  ],
+  "quiz": {
+    "question": "What should the order service do with the key when it retries the payment?",
+    "answers": ["Send the same key", "Create a new key for each attempt", "Leave it out, it's not needed the second time"],
+    "correct": 1,
+    "explanation": "With a new key, the payment service would see a new request and charge the money again."
+  }
+}
