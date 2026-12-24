@@ -136,6 +136,7 @@ available only with the `teacher` role.
 | `POST /api/progress/quiz/{id}` | `{"answer":0}` (counted from 0). The server decides whether it's correct |
 | `PUT /api/progress/where` · `DELETE /api/progress` | where you are · start over (statistics keep the first attempt) |
 | `GET /api/admin/course`, `/api/admin/stats` | teacher view, aggregated statistics |
+| `GET /api/admin/users`, `/api/admin/users/{id}` | per-student progress (Neptun code and ID, never names) |
 | `POST/PUT/DELETE /api/admin/chapters…`, `/api/admin/lessons…` | editing, ordering, publishing |
 | `POST /api/admin/lessons/{id}/video` · `/captions` | upload a video (MP4, MOV, M4V, WebM) · captions (WebVTT) |
 
@@ -185,8 +186,16 @@ python3 tools/check-lessons.py                         # layout: positions, over
 
 ## Privacy
 
-The server stores a user only by their Keycloak ID (`sub`), not their name or email.
-Teachers see only aggregated numbers.
+Students register themselves on the Keycloak sign-in page ("Register") and must enter their
+6-character **Neptun code**; every new account gets the `student` role. The code travels in the
+token as the `neptun` claim, and one code can belong to only one account (the app refuses a second).
+
+When a user opens the app, the `app_user` table records their Keycloak ID (`sub`), username,
+name and Neptun code. Teachers see, on the **Students** tab, every student's progress by Neptun
+code and ID, and can open one student lesson by lesson. Names and emails are never sent to the
+teacher page; they stay in the database (and in Keycloak). The **Statistics** tab stays aggregated.
+
+The demo users have the codes `DEMO01` (student) and `TEACH1` (teacher).
 
 ## Not done yet (planned for phase 2)
 

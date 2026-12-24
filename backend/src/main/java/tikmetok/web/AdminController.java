@@ -38,6 +38,8 @@ import tikmetok.course.CourseService;
 import tikmetok.course.LessonValidator;
 import tikmetok.progress.StatsRepository;
 import tikmetok.progress.StatsRepository.LessonStats;
+import tikmetok.progress.StatsRepository.UserLesson;
+import tikmetok.progress.StatsRepository.UserStats;
 import tikmetok.video.VideoJobs;
 
 /** Everything the teacher page does. Only the teacher role gets here (see SecurityConfig). */
@@ -57,6 +59,9 @@ public class AdminController {
     public record Content(JsonNode content) {}
     public record Published(boolean published) {}
     public record ChapterRef(long chapterId) {}
+    /** Users appear by id and Neptun code: names stay in the database. */
+    public record Users(long publishedLessons, List<UserStats> users) {}
+    public record UserDetail(long publishedLessons, UserStats user, String where, List<UserLesson> lessons) {}
 
     private static final Pattern SLUG = Pattern.compile("[a-z0-9][a-z0-9-]{0,62}");
     private static final Set<String> VIDEO_TYPES = Set.of("mp4", "m4v", "mov", "webm");
@@ -94,6 +99,17 @@ public class AdminController {
     @GetMapping("/stats")
     public List<LessonStats> stats() {
         return stats.perLesson();
+    }
+
+    @GetMapping("/users")
+    public Users users() {
+        return new Users(stats.publishedLessons(), stats.perUser());
+    }
+
+    @GetMapping("/users/{id}")
+    public UserDetail user(@PathVariable String id) {
+        UserStats u = stats.user(id).orElseThrow(() -> ApiException.notFound("user"));
+        return new UserDetail(stats.publishedLessons(), u, stats.where(id).orElse(null), stats.lessonsOf(id));
     }
 
     /* ---------- chapters ---------- */

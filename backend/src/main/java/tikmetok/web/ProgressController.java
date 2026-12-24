@@ -4,6 +4,7 @@ import java.util.Map;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -23,6 +24,7 @@ import tikmetok.progress.ProgressRepository;
 import tikmetok.progress.ProgressRepository.Flags;
 import tikmetok.progress.ProgressRepository.Patch;
 import tikmetok.progress.ProgressRepository.Progress;
+import tikmetok.progress.UserRepository;
 
 /** The signed-in user's own progress. The user is always the token's subject. */
 @RestController
@@ -35,15 +37,27 @@ public class ProgressController {
     private final ProgressRepository progress;
     private final CourseRepository lessons;
     private final CourseService courses;
+    private final UserRepository users;
 
-    public ProgressController(ProgressRepository progress, CourseRepository lessons, CourseService courses) {
+    public ProgressController(ProgressRepository progress, CourseRepository lessons, CourseService courses, UserRepository users) {
         this.progress = progress;
         this.lessons = lessons;
         this.courses = courses;
+        this.users = users;
     }
 
+    /** The app calls this once when it opens, so it's also where the visit and the user's name are recorded. */
     @GetMapping
     public Progress get(Authentication auth) {
+        if (auth instanceof JwtAuthenticationToken t) {
+            var jwt = t.getToken();
+            try {
+                users.visit(auth.getName(), jwt.getClaimAsString("preferred_username"), jwt.getClaimAsString("name"),
+                    jwt.getClaimAsString("neptun"), CourseController.isTeacher(auth));
+            } catch (UserRepository.NeptunTaken e) {
+                throw ApiException.conflict("This Neptun code is already used by another account. Ask your teacher for help.");
+            }
+        }
         return progress.load(auth.getName());
     }
 

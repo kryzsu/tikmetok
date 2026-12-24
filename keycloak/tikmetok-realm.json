@@ -2,7 +2,7 @@
   "realm": "tikmetok",
   "enabled": true,
   "displayName": "Tikmetok",
-  "registrationAllowed": false,
+  "registrationAllowed": true,
   "loginWithEmailAllowed": true,
   "sslRequired": "external",
   "accessTokenLifespan": 300,
@@ -10,8 +10,56 @@
   "ssoSessionMaxLifespan": 2592000,
   "roles": {
     "realm": [
-      { "name": "student", "description": "Watches lessons and answers quizzes" },
-      { "name": "teacher", "description": "Edits lessons, uploads videos, sees statistics" }
+      {
+        "name": "student",
+        "description": "Watches lessons and answers quizzes"
+      },
+      {
+        "name": "teacher",
+        "description": "Edits lessons, uploads videos, sees statistics"
+      },
+      {
+        "name": "offline_access",
+        "description": "Offline access"
+      },
+      {
+        "name": "uma_authorization",
+        "description": "UMA authorization"
+      },
+      {
+        "name": "default-roles-tikmetok",
+        "description": "Every new account: a student",
+        "composite": true,
+        "composites": {
+          "realm": [
+            "offline_access",
+            "uma_authorization",
+            "student"
+          ],
+          "client": {
+            "account": [
+              "view-profile",
+              "manage-account"
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "defaultRole": {
+    "name": "default-roles-tikmetok"
+  },
+  "components": {
+    "org.keycloak.userprofile.UserProfileProvider": [
+      {
+        "providerId": "declarative-user-profile",
+        "subComponents": {},
+        "config": {
+          "kc.user.profile.config": [
+            "{\"attributes\": [{\"name\": \"username\", \"displayName\": \"Username\", \"validations\": {\"length\": {\"min\": 3, \"max\": 255}, \"username-prohibited-characters\": {}, \"up-username-not-idn-homograph\": {}}, \"permissions\": {\"view\": [\"admin\", \"user\"], \"edit\": [\"admin\", \"user\"]}, \"multivalued\": false}, {\"name\": \"email\", \"displayName\": \"Email\", \"validations\": {\"email\": {}, \"length\": {\"max\": 255}}, \"required\": {\"roles\": [\"user\"]}, \"permissions\": {\"view\": [\"admin\", \"user\"], \"edit\": [\"admin\", \"user\"]}, \"multivalued\": false}, {\"name\": \"firstName\", \"displayName\": \"First name\", \"validations\": {\"length\": {\"max\": 255}, \"person-name-prohibited-characters\": {}}, \"required\": {\"roles\": [\"user\"]}, \"permissions\": {\"view\": [\"admin\", \"user\"], \"edit\": [\"admin\", \"user\"]}, \"multivalued\": false}, {\"name\": \"lastName\", \"displayName\": \"Last name\", \"validations\": {\"length\": {\"max\": 255}, \"person-name-prohibited-characters\": {}}, \"required\": {\"roles\": [\"user\"]}, \"permissions\": {\"view\": [\"admin\", \"user\"], \"edit\": [\"admin\", \"user\"]}, \"multivalued\": false}, {\"name\": \"neptun\", \"displayName\": \"Neptun code\", \"validations\": {\"length\": {\"min\": 6, \"max\": 6}, \"pattern\": {\"pattern\": \"^[A-Za-z0-9]{6}$\", \"error-message\": \"A Neptun code is 6 letters or digits.\"}}, \"annotations\": {\"inputHelperTextBefore\": \"Your 6-character Neptun code. Your teacher sees it next to your progress.\"}, \"required\": {\"roles\": [\"user\"]}, \"permissions\": {\"view\": [\"admin\", \"user\"], \"edit\": [\"admin\", \"user\"]}, \"multivalued\": false}], \"groups\": [{\"name\": \"user-metadata\", \"displayHeader\": \"User metadata\", \"displayDescription\": \"Attributes, which refer to user metadata\"}]}"
+          ]
+        }
+      }
     ]
   },
   "clients": [
@@ -22,12 +70,32 @@
       "publicClient": true,
       "standardFlowEnabled": true,
       "directAccessGrantsEnabled": true,
-      "redirectUris": ["http://localhost:8080/*", "http://${PUBLIC_HOST:localhost}:8080/*"],
-      "webOrigins": ["+"],
+      "redirectUris": [
+        "http://localhost:8080/*",
+        "http://${PUBLIC_HOST:localhost}:8080/*"
+      ],
+      "webOrigins": [
+        "+"
+      ],
       "attributes": {
         "pkce.code.challenge.method": "S256",
         "post.logout.redirect.uris": "http://localhost:8080/*##http://${PUBLIC_HOST:localhost}:8080/*"
-      }
+      },
+      "protocolMappers": [
+        {
+          "name": "neptun",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "config": {
+            "user.attribute": "neptun",
+            "claim.name": "neptun",
+            "jsonType.label": "String",
+            "access.token.claim": "true",
+            "id.token.claim": "true",
+            "userinfo.token.claim": "true"
+          }
+        }
+      ]
     }
   ],
   "users": [
@@ -39,8 +107,22 @@
       "emailVerified": true,
       "firstName": "Demo",
       "lastName": "Teacher",
-      "credentials": [{ "type": "password", "value": "teacher", "temporary": false }],
-      "realmRoles": ["teacher", "student"]
+      "credentials": [
+        {
+          "type": "password",
+          "value": "teacher",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "teacher",
+        "student"
+      ],
+      "attributes": {
+        "neptun": [
+          "TEACH1"
+        ]
+      }
     },
     {
       "id": "16aaffe3-5b56-48fb-a530-68120c2c978a",
@@ -50,8 +132,21 @@
       "emailVerified": true,
       "firstName": "Demo",
       "lastName": "Student",
-      "credentials": [{ "type": "password", "value": "student", "temporary": false }],
-      "realmRoles": ["student"]
+      "credentials": [
+        {
+          "type": "password",
+          "value": "student",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "student"
+      ],
+      "attributes": {
+        "neptun": [
+          "DEMO01"
+        ]
+      }
     }
   ]
 }

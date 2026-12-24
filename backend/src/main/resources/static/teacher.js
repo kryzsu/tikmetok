@@ -220,15 +220,58 @@ async function stats() {
     <td class="${r.answered >= 3 && r.firstCorrect / r.answered < .5 ? 'warn' : ''}">${pct(r.firstCorrect, r.answered)}</td></tr>`).join('')
     || '<tr><td colspan="6">No lessons yet.</td></tr>';
 }
-function tab(which) {
-  const s = which === 'stats';
-  if (s && !leaveOk()) return;
-  $('tabLessons').setAttribute('aria-selected', !s); $('tabStats').setAttribute('aria-selected', s);
-  $('lessonsView').hidden = s; $('statsView').hidden = !s;
-  if (s) attempt(stats)();
+/* ---------- students: by Neptun code and id, the names stay in the database ---------- */
+const shortId = id => id.slice(0, 8);
+const when = t => t ? new Date(t).toLocaleString() : '–';
+const bar = (a, b) => `<span class="bar" aria-hidden="true"><i style="width:${b ? Math.min(100, a / b * 100) : 0}%"></i></span>`;
+const teacherTag = u => u.teacher ? '<span class="tag">teacher</span>' : '';
+
+async function students() {
+  $('studentDetail').hidden = true; $('studentList').hidden = false;
+  const r = await Auth.api('/api/admin/users');
+  $('studentsBody').innerHTML = r.users.map(u => `<tr>
+    <td><button data-user="${esc(u.id)}">${esc(u.neptun || 'no code')}</button>${teacherTag(u)}</td>
+    <td class="id" title="${esc(u.id)}">${esc(shortId(u.id))}</td>
+    <td>${bar(u.seen, r.publishedLessons)}${u.seen} / ${r.publishedLessons}</td><td>${u.saved}</td>
+    <td class="${u.unclear ? 'warn' : ''}">${u.unclear}</td><td>${u.answered}</td>
+    <td class="${u.answered >= 3 && u.correct / u.answered < .5 ? 'warn' : ''}">${pct(u.correct, u.answered)}</td>
+    <td>${when(u.lastActive)}</td></tr>`).join('')
+    || '<tr><td colspan="8">No students yet. They appear here once they open the app.</td></tr>';
+}
+$('studentsBody').onclick = e => { const b = e.target.closest('[data-user]'); if (b) attempt(student)(b.dataset.user) };
+$('backToStudents').onclick = () => { history.replaceState(null, '', location.pathname); attempt(students)() };
+
+async function student(id) {
+  const r = await Auth.api('/api/admin/users/' + encodeURIComponent(id)), u = r.user;
+  $('studentList').hidden = true; $('studentDetail').hidden = false;
+  $('studentTitle').innerHTML = `<span class="mono">${esc(u.neptun || 'No Neptun code')}</span>${teacherTag(u)}`;
+  const at = r.lessons.find(l => l.slug === r.where);
+  $('studentMeta').innerHTML = `ID <span class="mono">${esc(u.id)}</span> · last active ${esc(when(u.lastActive))}${at ? ' · now at “' + esc(at.title) + '”' : ''}`;
+  const firstTry = r.lessons.filter(l => l.attempts).length, firstRight = r.lessons.filter(l => l.firstCorrect).length;
+  $('studentSummary').innerHTML = [
+    [`${u.seen} / ${r.publishedLessons}`, 'lessons watched'], [pct(u.correct, u.answered), `right of ${u.answered} quizzes`],
+    [pct(firstRight, firstTry), 'right on first try'], [u.unclear, "didn't get it"], [u.saved, 'saved']]
+    .map(([n, t]) => `<div><b>${esc(n)}</b><span>${esc(t)}</span></div>`).join('');
+  const quiz = l => !l.attempts ? '<td class="no">–</td>'
+    : l.firstCorrect ? '<td class="yes">Right first try</td>'
+    : l.lastCorrect ? '<td>Right on a later try</td>'
+    : '<td class="warn">Wrong</td>';
+  const mark = (v, warn) => `<td class="${v ? (warn ? 'warn' : 'yes') : 'no'}">${v ? '✓' : '–'}</td>`;
+  let chapter = null;
+  $('studentBody').innerHTML = r.lessons.map(l => (l.chapter !== chapter ? `<tr><td class="chapterRow" colspan="6">${esc(chapter = l.chapter)}</td></tr>` : '')
+    + `<tr><td>${esc(l.title || l.slug)}${l.published ? '' : '<span class="tag">draft</span>'}</td>${mark(l.seen)}${mark(l.saved)}${mark(l.unclear, true)}${quiz(l)}<td>${l.attempts || ''}</td></tr>`).join('');
+  history.replaceState(null, '', '#student=' + encodeURIComponent(id));
+}
+
+const VIEWS = {lessons: ['tabLessons', 'lessonsView'], stats: ['tabStats', 'statsView', stats], students: ['tabStudents', 'studentsView', students]};
+function tab(which, load = true) {
+  if (which !== 'lessons' && !leaveOk()) return;
+  for (const [k, [t, v]] of Object.entries(VIEWS)) { $(t).setAttribute('aria-selected', k === which); $(v).hidden = k !== which }
+  if (load && VIEWS[which][2]) attempt(VIEWS[which][2])();
 }
 $('tabLessons').onclick = () => tab('lessons');
 $('tabStats').onclick = () => tab('stats');
+$('tabStudents').onclick = () => tab('students');
 $('logout').onclick = () => leaveOk() && Auth.logout();
 
 /* ---------- start-up ---------- */
@@ -240,8 +283,9 @@ $('logout').onclick = () => leaveOk() && Auth.logout();
       return;
     }
     await load();
-    const slug = decodeURIComponent(location.hash.slice(1));
-    if (slug && find(slug)) open(slug);
+    const hash = decodeURIComponent(location.hash.slice(1));
+    if (hash.startsWith('student=')) { tab('students', false); await student(hash.slice(8)) }
+    else if (hash && find(hash)) open(hash);
   } catch (e) { say(e.message, true) }
 })();
 }
