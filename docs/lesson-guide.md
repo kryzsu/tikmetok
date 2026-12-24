@@ -2,7 +2,7 @@
 
 This guide covers everything you need to write a lesson: what a lesson is, the JSON format, how the animation engine behaves, layout rules for the scene, how to write captions, cards and quizzes, and how to test and publish a lesson.
 
-The short version of the format is in the README ("A leckefájl"). This guide explains the reasons behind it and the traps.
+The short version of the format is in the README ("The lesson file"). This guide explains the reasons behind it and the traps.
 
 ---
 
@@ -323,7 +323,7 @@ It applies the rules from 4.5 at every step, with the values shown at that momen
 
 ### 7.2 Publish to the running app
 
-Start the system (see README "Indítás"), then either:
+Start the system (see README "Running"), then either:
 
 - **Teacher page** (`/teacher.html`, user `teacher`): create the lesson in a chapter, paste the JSON into the editor, save, publish. The editor shows the same validation messages.
 - **Admin API** (with a teacher token from Keycloak):

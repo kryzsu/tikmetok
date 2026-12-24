@@ -1,43 +1,44 @@
-# Tikmetok – rövid videós tanulóapp
+# Tikmetok – a short-video learning app
 
-TikTok-szerűen pörgethető tanulóapp egyetemistáknak. A hallgató függőlegesen
-lapozza a leckéket (videó vagy animáció felirattal), oldalra húzva olvassa a
-szövegkártyákat, és néhány lecke után kvízt kap. Az első kurzus: *Distributed
-Applications*.
+A learning app for university students that you scroll through like TikTok. Students
+swipe vertically through lessons (a video or an animation with captions), swipe
+sideways to read text cards, and get a quiz after every few lessons. The first course
+is *Distributed Applications*.
 
-Ez a terv **1. MVP** fázisa: belépés, oktatói feltöltés, kvíz, a haladás a szerveren.
+This is **phase 1 (MVP)** of the plan: login, teacher uploads, quizzes, and progress
+stored on the server.
 
 ```
-böngésző (index.html, teacher.html)
-   │  OIDC + PKCE            ┌──────────── Keycloak (belépés, szerepek)
+browser (index.html, teacher.html)
+   │  OIDC + PKCE            ┌──────────── Keycloak (login, roles)
    ├─────────────────────────┘
    │  REST + Bearer token
    ▼
-Spring Boot API ──── PostgreSQL (kurzus, leckék, haladás, kvízválaszok, video_job sor)
+Spring Boot API ──── PostgreSQL (course, lessons, progress, quiz answers, video_job queue)
    │
-   └─ VideoWorker: video_job sorból → FFmpeg → /media/<uuid>.mp4
+   └─ VideoWorker: video_job queue → FFmpeg → /media/<uuid>.mp4
 ```
 
-## Indítás
+## Running
 
-Az egész rendszer Dockerrel:
+The whole system with Docker:
 
 ```
 docker compose up --build
 ```
 
-Utána nyisd meg a http://localhost:8080 címet. Felhasználók:
+Then open http://localhost:8080. Users:
 
-| felhasználó | jelszó    | szerep                          |
-|-------------|-----------|---------------------------------|
-| `student`   | `student` | hallgató                        |
-| `teacher`   | `teacher` | oktató (az oktatói oldalt is látja) |
+| user      | password  | role                                     |
+|-----------|-----------|------------------------------------------|
+| `student` | `student` | student                                  |
+| `teacher` | `teacher` | teacher (can also open the teacher page) |
 
-A Keycloak admin felülete: http://localhost:8081 (`admin` / `admin`).
+Keycloak admin console: http://localhost:8081 (`admin` / `admin`).
 
-### Fejlesztés
+### Development
 
-Csak az adatbázis és a Keycloak fusson Dockerben, az app Mavennel:
+Run only the database and Keycloak in Docker, and the app with Maven:
 
 ```
 docker compose up -d db keycloak
@@ -45,90 +46,151 @@ cd backend
 mvn spring-boot:run
 ```
 
-Tesztek (Testcontainers, tehát Docker kell hozzá):
+Tests (they use Testcontainers, so Docker must be running):
 
 ```
 cd backend
 mvn test
 ```
 
-Ha nincs FFmpeg a gépen, a feltöltött videó konvertálás nélkül kerül ki. A
-Docker-image tartalmazza az FFmpeget.
+Without FFmpeg on your machine, uploaded videos are published without conversion.
+The Docker image includes FFmpeg.
 
-## Mi hol van
+### Opening it from a phone or another computer
+
+By default everything is set up for `localhost`. To open the app at your machine's
+network address (for example `http://192.168.1.20:8080` from a phone on the same
+Wi-Fi), start it with `PUBLIC_HOST` set to that address:
+
+```
+PUBLIC_HOST=192.168.1.20 docker compose up --build
+```
+
+`PUBLIC_HOST` is used for Keycloak's public address (`KC_HOSTNAME`), for the
+Keycloak address the app gives the browser, and in the realm file's allowed
+redirect URIs (`${PUBLIC_HOST:localhost}`). `localhost` keeps working.
+
+In development mode, pass the same address to the app:
+
+```
+PUBLIC_HOST=192.168.1.20 docker compose up -d db keycloak
+cd backend
+TIKMETOK_AUTH_URL=http://192.168.1.20:8081/realms/tikmetok mvn spring-boot:run
+```
+
+Notes:
+
+- Keycloak imports the realm file only when it starts with no data (in dev mode its
+  data lives in the container). After changing `PUBLIC_HOST`, recreate it:
+  `docker compose up -d --force-recreate keycloak`. The demo users have fixed IDs in
+  the realm file, so their progress in the app is kept.
+- Over plain HTTP on a network address, browsers don't offer `crypto.subtle`; the
+  login code then uses its own SHA-256 for the PKCE challenge (`auth.js`).
+- With `PUBLIC_HOST` set, the login page is always served from that address, also
+  when you open the app via `localhost`, so the machine must be reachable there.
+
+## The course
+
+The seed course *Distributed Applications* has 62 lessons in 11 chapters:
+
+| Chapter | Topics |
+|---|---|
+| Why distribute? | one machine's limits, tiers, load balancer, microservices vs. monolith, sync vs. async, P2P, hybrid P2P |
+| Failures on the network | lost responses, timeouts, retries with backoff, idempotency, circuit breaker, bulkheads |
+| Data on several machines | replication, read-your-writes, CAP, sharding, caching, lost update, locking |
+| Transactions | two-phase commit, saga, outbox |
+| Messaging with Kafka | at-most-once, at-least-once, exactly-once, partitions and consumer groups, dead-letter topic, choreography vs. orchestration |
+| Containers with Docker | first container, run options, images, publish, pull and run, layers, multi-stage builds, image security, volumes, networking, Compose |
+| Running on OpenShift | Route/Service/Deployment/Pod, ConfigMap and Secret, requests and limits, probes and rollback, graceful shutdown, blue-green and canary, storage, builds, network policies |
+| Autoscaling | scaling on requests and on events, scaling down safely, cluster autoscaling |
+| Observability | logs, metrics and traces; distributed tracing; SLOs and alerting |
+| Time and coordination | clocks, leader election, Raft |
+| Security | service-to-service authentication, OpenID Connect login, rate limiting |
+
+## Where things are
 
 | | |
 |---|---|
-| `backend/src/main/resources/static/index.html`, `app.js` | a hallgatói app (a prototípus motorja, API-ra kötve) |
-| `.../static/teacher.html`, `teacher.js` | oktatói oldal: fejezetek, leckék, JSON-szerkesztő, videó- és feliratfeltöltés, statisztika |
-| `.../static/auth.js` | belépés Keycloakkal (authorization code + PKCE), API-hívások |
-| `.../static/validate.js` | a leckefájl ellenőrzése, közös a két oldalnak |
+| `backend/src/main/resources/static/index.html`, `app.js` | the student app (the prototype's engine, connected to the API) |
+| `.../static/teacher.html`, `teacher.js` | teacher page: chapters, lessons, JSON editor, video and caption upload, statistics |
+| `.../static/auth.js` | login with Keycloak (authorization code + PKCE), API calls |
+| `.../static/validate.js` | lesson file checks, shared by both pages |
 | `backend/src/main/java/tikmetok/` | Spring Boot API |
-| `backend/src/main/resources/db/migration/` | adatbázisséma (Flyway) |
-| `backend/src/main/resources/seed/` | az első kurzus; üres adatbázisba ez töltődik be |
-| `keycloak/tikmetok-realm.json` | realm, kliens, szerepek, demo felhasználók |
+| `backend/src/main/resources/db/migration/` | database schema (Flyway) |
+| `backend/src/main/resources/seed/` | the first course; loaded into an empty database |
+| `keycloak/tikmetok-realm.json` | realm, client, roles, demo users |
+| `docs/lesson-guide.md` | how to write lessons |
+| `tools/check-lessons.py` | layout checks for the seed lessons |
+| `tools/sync-lessons.py` | makes a running app match the seed lessons |
 
 ## API
 
-Minden `/api/**` hívás Bearer tokent kér, kivéve a `/api/config`-ot. A `/api/admin/**`
-csak `teacher` szereppel érhető el.
+Every `/api/**` call needs a Bearer token, except `/api/config`. `/api/admin/**` is
+available only with the `teacher` role.
 
 | | |
 |---|---|
-| `GET /api/course` | a teljes kurzus a közzétett leckékkel; `?preview=true` oktatónak a piszkozatokkal együtt |
-| `GET /api/progress` | a saját haladás: látott, mentett, „nem értem”, kvízválaszok, hol tart |
-| `PUT /api/progress/lessons/{id}` | `{"seen":true}`, `{"saved":true}`, `{"unclear":true}` – csak a megadott mező változik |
-| `POST /api/progress/quiz/{id}` | `{"answer":0}` (0-tól számozva). A helyességet a szerver dönti el |
-| `PUT /api/progress/where` · `DELETE /api/progress` | hol tart · újrakezdés (a statisztika megtartja az első próbálkozást) |
-| `GET /api/admin/course`, `/api/admin/stats` | oktatói nézet, összesített statisztika |
-| `POST/PUT/DELETE /api/admin/chapters…`, `/api/admin/lessons…` | szerkesztés, sorrend, közzététel |
-| `POST /api/admin/lessons/{id}/video` · `/captions` | videó (MP4, MOV, M4V, WebM) · felirat (WebVTT) feltöltése |
+| `GET /api/course` | the whole course with its published lessons; with `?preview=true`, teachers also get drafts |
+| `GET /api/progress` | your own progress: seen, saved, "I don't get it", quiz answers, where you are |
+| `PUT /api/progress/lessons/{id}` | `{"seen":true}`, `{"saved":true}`, `{"unclear":true}`: only the given field changes |
+| `POST /api/progress/quiz/{id}` | `{"answer":0}` (counted from 0). The server decides whether it's correct |
+| `PUT /api/progress/where` · `DELETE /api/progress` | where you are · start over (statistics keep the first attempt) |
+| `GET /api/admin/course`, `/api/admin/stats` | teacher view, aggregated statistics |
+| `POST/PUT/DELETE /api/admin/chapters…`, `/api/admin/lessons…` | editing, ordering, publishing |
+| `POST /api/admin/lessons/{id}/video` · `/captions` | upload a video (MP4, MOV, M4V, WebM) · captions (WebVTT) |
 
-## A leckefájl
+## The lesson file
 
-Egy lecke egy JSON-objektum. Az oktatói oldalon szerkeszthető; a szerver menti
-és ellenőrzi.
+A lesson is one JSON object. It can be edited on the teacher page; the server saves
+and validates it.
 
-Részletes útmutató a leckeíráshoz (jelenet, elrendezés, kártyák, kvíz, közzététel):
+The full guide to writing lessons (scene, layout, cards, quiz, publishing) is in
 [docs/lesson-guide.md](docs/lesson-guide.md).
 
 ```jsonc
 {
   "title": "Idempotency: asking twice is fine",
-  "scene": {                       // animáció; ha van feltöltött videó, az látszik helyette
+  "scene": {                       // animation; an uploaded video is shown instead, if there is one
     "nodes": [ { "id": "orders", "name": "Orders", "icon": "server", "x": 50, "y": 10, "value": "", "state": "ok" } ],
     "links": [ ["orders", "payments"] ],
     "steps": [
-      { "seconds": 5, "caption": "Felirat ehhez a lépéshez",
+      { "seconds": 5, "caption": "Caption for this step",
         "messages": [ { "from": "orders", "to": "payments", "text": "€100, K7", "lost": false } ],
         "state":     { "orders": "warn" },        // ok | warn | highlight | down | hidden
-        "value":     { "payments": "charged" },   // a csomópont alatti kék szöveg
+        "value":     { "payments": "charged" },   // blue text under the node
         "linkState": { "orders-payments": "broken" } }  // broken | hidden
     ]
   },
-  "cards": [                       // oldalra húzható kártyák
-    { "type": "summary", "text": ["Bekezdés **félkövérrel** és `kóddal`", "", "- lista"] }
-    // type: summary | explanation | code | term | source; "title" felülírja a fül nevét
+  "cards": [                       // cards the student swipes through sideways
+    { "type": "summary", "text": ["A paragraph with **bold** and `code`", "", "- a list item"] }
+    // type: summary | explanation | code | term | source; "title" overrides the tab name
   ],
-  "quiz": { "question": "…?", "answers": ["A", "B", "C"], "correct": 1, "explanation": "…" }  // correct: 1-től számozva
+  "quiz": { "question": "…?", "answers": ["A", "B", "C"], "correct": 1, "explanation": "…" }  // correct: counted from 1
 }
 ```
 
-- `x`, `y`: 0–100 közötti szám, a jelenet szélességének/magasságának százaléka.
-- Ikonok: `phone`, `server`, `database`, `queue`, `balancer`, `card`, `warehouse`, `truck`, `file`, `image`, `container`, `laptop`.
-- A `video` és `captionsFile` mezőt a szerver tölti ki a feltöltés után, kézzel nem írható.
-- Piszkozat menthető jelenet vagy videó nélkül is; közzétenni csak úgy lehet, ha van valamelyik.
-- `quizEvery` (a kurzusban, most 3): ennyi lecke után jönnek a kvízek. A rosszul
-  megválaszolt kvíz leckéje a kurzus végén újra előjön.
+- `x`, `y`: a number from 0 to 100, a percentage of the scene's width or height.
+- Icons: `phone`, `server`, `database`, `queue`, `balancer`, `card`, `warehouse`, `truck`, `file`, `image`, `container`, `laptop`.
+- `video` and `captionsFile` are set by the server after an upload; they can't be written by hand.
+- A draft can be saved without a scene or video; publishing needs one of them.
+- `quizEvery` (set in the course, currently 3): the quizzes come after this many lessons. A lesson
+  whose quiz was answered wrongly comes back at the end of the course.
 
-## Adatvédelem
+Checking the seed lessons:
 
-A szerver a felhasználót csak a Keycloak-azonosítójával (`sub`) tárolja, nevet és
-e-mailt nem. Az oktató csak összesített számokat lát.
+```
+cd backend && mvn -q test -Dtest=LessonValidatorTest   # every lesson in course.json is valid
+python3 tools/check-lessons.py                         # layout: positions, overlapping labels
+```
 
-## Ami még hiányzik (a terv 2. fázisától)
+## Privacy
 
-- HLS több minőségben és CDN; most egy 720p-s, gyorsan induló MP4 készül.
-- Objektumtár (S3/MinIO); most a videók a `media-dir` könyvtárban vannak.
-- A médiafájlok nyilvánosak (nem kitalálható UUID-s névvel); a törölt leckék fájljai megmaradnak.
-- Több kurzus, egyetemi SSO, statisztika időben.
+The server stores a user only by their Keycloak ID (`sub`), not their name or email.
+Teachers see only aggregated numbers.
+
+## Not done yet (planned for phase 2)
+
+- HLS in several qualities, and a CDN; for now one fast-starting 720p MP4 is made.
+- Object storage (S3/MinIO); for now videos are kept in the `media-dir` directory.
+- Media files are public (with unguessable UUID names); files of deleted lessons are kept.
+- Several courses, university SSO, statistics over time.
