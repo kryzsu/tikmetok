@@ -1,0 +1,81 @@
+{
+  "title": "Two-phase commit: all or nothing across databases",
+  "scene": {
+    "nodes": [
+      { "id": "coord", "name": "Coordinator", "icon": "server", "x": 50, "y": 10 },
+      { "id": "bookdb", "name": "Bookings DB", "icon": "database", "x": 18, "y": 66 },
+      { "id": "paydb", "name": "Payments DB", "icon": "database", "x": 82, "y": 66 }
+    ],
+    "links": [["coord", "bookdb"], ["coord", "paydb"]],
+    "steps": [
+      { "seconds": 8, "caption": "A booking must be saved in the Bookings database and the €40 charge in the Payments database. Both or neither. Two-phase commit tries to make that one transaction." },
+      { "seconds": 8, "caption": "Phase 1, prepare: the coordinator asks both: can you commit? Each writes the change to disk, locks the rows, and promises.",
+        "messages": [{ "from": "coord", "to": "bookdb", "text": "prepare" }, { "from": "coord", "to": "paydb", "text": "prepare" }],
+        "state": { "bookdb": "warn", "paydb": "warn" }, "value": { "bookdb": "prepared, locked", "paydb": "prepared, locked" } },
+      { "seconds": 6, "caption": "Both vote yes.",
+        "messages": [{ "from": "bookdb", "to": "coord", "text": "yes" }, { "from": "paydb", "to": "coord", "text": "yes" }] },
+      { "seconds": 7, "caption": "Phase 2, commit: the coordinator writes its decision to its log, then tells both to commit. Locks are released.",
+        "messages": [{ "from": "coord", "to": "bookdb", "text": "commit" }, { "from": "coord", "to": "paydb", "text": "commit" }],
+        "state": { "bookdb": "ok", "paydb": "ok" }, "value": { "bookdb": "committed", "paydb": "committed", "coord": "decided: commit" } },
+      { "seconds": 8, "caption": "If either had voted no, the coordinator would tell both to roll back. So far, so good.",
+        "value": { "bookdb": "", "paydb": "", "coord": "" } },
+      { "seconds": 8, "caption": "Next booking: both prepare and vote yes. Then the coordinator crashes before sending its decision.",
+        "messages": [{ "from": "bookdb", "to": "coord", "text": "yes" }, { "from": "paydb", "to": "coord", "text": "yes" }],
+        "state": { "coord": "down", "bookdb": "warn", "paydb": "warn" }, "value": { "bookdb": "prepared, locked", "paydb": "prepared, locked", "coord": "crashed" } },
+      { "seconds": 9, "caption": "The databases are stuck. They promised, so they may not roll back alone, and they don't know the decision, so they can't commit. The rows stay locked.",
+        "value": { "bookdb": "in doubt, locked", "paydb": "in doubt, locked" } },
+      { "seconds": 8, "caption": "Only when the coordinator comes back and reads its log can it finish the transaction. That's why 2PC is called a blocking protocol.",
+        "messages": [{ "from": "coord", "to": "bookdb", "text": "commit" }, { "from": "coord", "to": "paydb", "text": "commit" }],
+        "state": { "coord": "ok", "bookdb": "ok", "paydb": "ok" }, "value": { "coord": "recovered", "bookdb": "committed", "paydb": "committed" } },
+      { "seconds": 8, "caption": "Between microservices, sagas are usually chosen instead: no locks held across services, at the price of compensating actions." }
+    ]
+  },
+  "cards": [
+    { "type": "summary", "text": [
+      "**Two-phase commit (2PC)** makes several databases commit or roll back together:",
+      "",
+      "1. **Prepare:** every participant makes the change durable, locks it and votes yes or no.",
+      "2. **Commit / abort:** the coordinator decides and tells everyone.",
+      "",
+      "It is atomic, but **blocking**: if the coordinator fails after prepare, participants wait with locks held."
+    ] },
+    { "type": "explanation", "text": [
+      "**Where 2PC is used:** XA transactions between databases and message brokers in one application server; inside distributed databases (Spanner, CockroachDB, and others use 2PC over replicated, highly available participants).",
+      "",
+      "**Why it's avoided between microservices:**",
+      "",
+      "- Locks are held across network round trips, so throughput falls.",
+      "- Every participant must support the protocol (most REST APIs and many brokers don't).",
+      "- The coordinator is a single point of blocking.",
+      "- Services become tightly coupled in time: all must be up together.",
+      "",
+      "**Saga instead:** each step commits locally; a failure triggers compensating steps (refund, cancel). No global locks, but other users may see intermediate states.",
+      "",
+      "**Outbox:** when the problem is only \"save in my database and send a message\", the outbox pattern avoids 2PC entirely."
+    ] },
+    { "type": "term", "text": [
+      "**Coordinator (transaction manager):** decides commit or abort and tells the participants.",
+      "",
+      "**Participant (resource manager):** a database or broker taking part in the transaction.",
+      "",
+      "**In-doubt transaction:** prepared, but the outcome is not yet known to the participant.",
+      "",
+      "**XA:** a standard interface for 2PC between transaction managers and resources."
+    ] },
+    { "type": "source", "text": [
+      "- Martin Kleppmann: Designing Data-Intensive Applications, chapter 9: Atomic Commit and Two-Phase Commit.",
+      "- PostgreSQL documentation: PREPARE TRANSACTION.",
+      "- Chris Richardson: microservices.io, Pattern: Saga."
+    ] }
+  ],
+  "quiz": {
+    "question": "Both participants voted yes, then the coordinator crashed. What may a participant do on its own?",
+    "answers": [
+      "Commit, because both voted yes",
+      "Nothing: it must wait for the coordinator's decision",
+      "Roll back after a timeout"
+    ],
+    "correct": 2,
+    "explanation": "It doesn't know whether the other participant voted yes or whether the coordinator decided to abort. Committing or rolling back alone could break atomicity, so it waits with its locks held."
+  }
+}

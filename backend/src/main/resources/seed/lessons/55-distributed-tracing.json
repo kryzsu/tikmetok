@@ -1,0 +1,94 @@
+{
+  "title": "Distributed tracing: follow one booking",
+  "scene": {
+    "nodes": [
+      { "id": "phone", "name": "Patient", "icon": "phone", "x": 12, "y": 12 },
+      { "id": "gateway", "name": "Gateway", "icon": "balancer", "x": 38, "y": 12 },
+      { "id": "booking", "name": "Booking", "icon": "server", "x": 76, "y": 12 },
+      { "id": "rooms", "name": "Rooms", "icon": "warehouse", "x": 44, "y": 70 },
+      { "id": "pay", "name": "Payments", "icon": "card", "x": 76, "y": 70 },
+      { "id": "kafka", "name": "Kafka", "icon": "queue", "x": 12, "y": 70 }
+    ],
+    "links": [["phone", "gateway"], ["gateway", "booking"], ["booking", "rooms"], ["booking", "pay"], ["booking", "kafka"]],
+    "steps": [
+      { "seconds": 8, "caption": "One booking touches five components. When it's slow, which one is to blame? Each service's own logs show only its part.",
+        "messages": [{ "from": "phone", "to": "gateway", "text": "POST /book" }] },
+      { "seconds": 8, "caption": "The gateway starts a trace: it creates a trace ID and adds it to the request as the traceparent header.",
+        "messages": [{ "from": "gateway", "to": "booking", "text": "trace 4bf9" }],
+        "state": { "gateway": "highlight" }, "value": { "gateway": "span A: 0–2410 ms" } },
+      { "seconds": 8, "caption": "Booking reads the header, records its own span with the same trace ID, and passes the header on to every call it makes.",
+        "messages": [{ "from": "booking", "to": "rooms", "text": "trace 4bf9" }, { "from": "booking", "to": "pay", "text": "trace 4bf9" }],
+        "state": { "gateway": "ok", "booking": "highlight" }, "value": { "booking": "span B: 2390 ms" } },
+      { "seconds": 8, "caption": "Each service sends its spans to the tracing backend. The spans are joined into one tree by the trace ID.",
+        "state": { "booking": "ok" }, "value": { "rooms": "span C: 2100 ms", "pay": "span D: 180 ms" } },
+      { "seconds": 8, "caption": "The trace view shows it at once: Rooms took 2.1 of the 2.4 seconds. Inside Rooms, a single SQL query took 2 seconds.",
+        "state": { "rooms": "down" }, "value": { "rooms": "SQL 2 s ← here" } },
+      { "seconds": 8, "caption": "Even across Kafka: the trace ID travels in a message header, and the SMS consumer's work, minutes later, appears in the same trace.",
+        "messages": [{ "from": "booking", "to": "kafka", "text": "event + 4bf9" }],
+        "state": { "rooms": "ok" }, "value": { "kafka": "span E (async)" } },
+      { "seconds": 8, "caption": "Tracing every request is expensive, so usually only a sample is kept, for example 10%, plus all requests that failed or were slow." }
+    ]
+  },
+  "cards": [
+    { "type": "summary", "text": [
+      "A **trace** follows one request across services. Each step is a **span** with start time, duration and attributes.",
+      "",
+      "The trace context (**traceparent** header) is **propagated** with every call and message, so spans from different services join into one tree."
+    ] },
+    { "type": "explanation", "text": [
+      "**Propagation is everything.** If one service doesn't forward the header, the trace breaks into pieces. Use instrumented HTTP clients and Kafka clients, or the OpenTelemetry Java agent, which does it automatically.",
+      "",
+      "**W3C Trace Context:** `traceparent: 00-<trace-id>-<parent-span-id>-<flags>` is the standard header understood by most tools.",
+      "",
+      "**Spans carry attributes:** HTTP route, status code, database statement (without values), booking ID. Errors are marked on the span.",
+      "",
+      "**Sampling:**",
+      "",
+      "- **Head-based:** decide at the start (e.g. 10%); cheap, but may miss rare errors.",
+      "- **Tail-based:** a collector keeps all spans briefly and decides after the trace ends (keep errors and slow ones).",
+      "",
+      "**Connect with logs:** put the trace ID in every log line (MDC); then a log search by trace ID shows all lines for one request across services.",
+      "",
+      "**Tools:** OpenTelemetry for producing; Jaeger, Grafana Tempo, Zipkin, or commercial APM for storing and viewing. OpenShift offers distributed tracing based on Tempo and the OpenTelemetry collector."
+    ] },
+    { "type": "code", "title": "Setup", "text": [
+      "# zero-code: OpenTelemetry Java agent",
+      "JAVA_TOOL_OPTIONS=\"-javaagent:/otel/opentelemetry-javaagent.jar\"",
+      "OTEL_SERVICE_NAME=booking",
+      "OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4317",
+      "OTEL_TRACES_SAMPLER=parentbased_traceidratio",
+      "OTEL_TRACES_SAMPLER_ARG=0.1",
+      "",
+      "# what travels between services",
+      "traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+      "",
+      "// a custom span around important work",
+      "Span span = tracer.spanBuilder(\"check-free-slot\").startSpan();",
+      "try (Scope s = span.makeCurrent()) { ... } finally { span.end(); }"
+    ] },
+    { "type": "term", "text": [
+      "**Trace:** the full record of one request across all services.",
+      "",
+      "**Span:** one timed operation in a trace; spans have parents and children.",
+      "",
+      "**Context propagation:** passing the trace and span IDs along with calls and messages.",
+      "",
+      "**Sampling:** recording only part of the traces to limit cost."
+    ] },
+    { "type": "source", "text": [
+      "- W3C Recommendation: Trace Context.",
+      "- OpenTelemetry documentation: Traces; Context propagation; Java agent.",
+      "- Benjamin Sigelman et al.: Dapper, a Large-Scale Distributed Systems Tracing Infrastructure (Google, 2010)."
+    ] }
+  ],
+  "quiz": {
+    "question": "A trace shows the gateway and Booking, but the Rooms span is missing although Rooms was called. What is the most likely cause?",
+    "answers": [
+      "Rooms answered too fast to be measured",
+      "The trace context header wasn't propagated in the call to Rooms",
+      "Traces can only include two services"
+    ],
+    "correct": 2,
+    "explanation": "Without the traceparent header, Rooms starts a new, unrelated trace (or none). Propagation on every call keeps the tree together."
+  }
+}

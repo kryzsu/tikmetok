@@ -1,0 +1,92 @@
+{
+  "title": "Docker image security: small, non-root, scanned",
+  "scene": {
+    "nodes": [
+      { "id": "file", "name": "Dockerfile", "icon": "file", "x": 14, "y": 12, "value": "FROM ubuntu" },
+      { "id": "image", "name": "Image", "icon": "image", "x": 14, "y": 66, "value": "780 MB" },
+      { "id": "scan", "name": "Scanner", "icon": "server", "x": 50, "y": 40 },
+      { "id": "box", "name": "Container", "icon": "container", "x": 86, "y": 66, "value": "user: root" },
+      { "id": "reg", "name": "Registry", "icon": "warehouse", "x": 86, "y": 12 }
+    ],
+    "links": [["file", "image"], ["image", "scan"], ["scan", "reg"], ["reg", "box"]],
+    "steps": [
+      { "seconds": 8, "caption": "The booking image is built on a full Ubuntu base: 780 MB, with a shell, a package manager, curl and hundreds of libraries the app never uses." },
+      { "seconds": 8, "caption": "A scanner checks every package against databases of known vulnerabilities (CVEs). Result: 3 critical, 21 high.",
+        "messages": [{ "from": "image", "to": "scan", "text": "scan" }],
+        "state": { "scan": "down" }, "value": { "scan": "3 critical · 21 high" } },
+      { "seconds": 8, "caption": "Each unused tool is a gift for an attacker: if the app is hacked, curl and a shell help them download more.",
+        "state": { "box": "warn" } },
+      { "seconds": 8, "caption": "And the app runs as root. A bug that lets someone escape the container could give root on the node.",
+        "state": { "box": "down" }, "value": { "box": "root!" } },
+      { "seconds": 8, "caption": "Fix 1: a minimal base with only the Java runtime, such as a UBI minimal or a distroless image.",
+        "state": { "file": "highlight" }, "value": { "file": "FROM ubi9 JRE minimal", "image": "210 MB" } },
+      { "seconds": 8, "caption": "Fix 2: USER 1001. The app runs as an ordinary user. OpenShift even does this by default: it starts containers with a random non-root user ID.",
+        "state": { "box": "ok", "file": "ok" }, "value": { "box": "user: 1001", "file": "+ USER 1001" } },
+      { "seconds": 8, "caption": "Scanned again: 0 critical. The pipeline blocks any image with critical findings before it reaches the registry.",
+        "messages": [{ "from": "image", "to": "scan", "text": "scan" }, { "from": "scan", "to": "reg", "text": "push allowed" }],
+        "state": { "scan": "ok" }, "value": { "scan": "0 critical" } },
+      { "seconds": 8, "caption": "New CVEs appear every day, so a clean image becomes vulnerable later. Rebuild regularly on an updated base and scan images in the registry too.",
+        "state": { "reg": "highlight" }, "value": { "reg": "rescan daily" } }
+    ]
+  },
+  "cards": [
+    { "type": "summary", "text": [
+      "- **Small base image:** fewer packages, fewer vulnerabilities, smaller attack surface.",
+      "- **Non-root user:** limits the damage if the app is compromised.",
+      "- **Scan in the pipeline** and block critical findings.",
+      "- **No secrets in the image**, and **rebuild regularly**."
+    ] },
+    { "type": "explanation", "text": [
+      "**Base image choices** for a Java app: full OS (largest), slim variants, Red Hat UBI minimal / micro, distroless (no shell, no package manager). Fewer packages means fewer CVEs and faster pulls.",
+      "",
+      "**Never bake secrets into an image.** `ENV DB_PASSWORD=…` or a copied `.env` stays in a layer forever, even if a later layer deletes it. Anyone who can pull the image can read it. Use Secrets at runtime; use build secrets (`RUN --mount=type=secret`) during builds.",
+      "",
+      "**Non-root:** add `USER 1001`; make the files the app writes group-writable for group 0, because OpenShift runs containers with an arbitrary user ID in the root group.",
+      "",
+      "**Pin and verify:** pin base images by digest, sign images (cosign / Sigstore), and let the cluster accept only signed images from trusted registries.",
+      "",
+      "**Scanners:** Trivy, Grype, Clair (in Quay), Red Hat Advanced Cluster Security. Run them in CI and continuously in the registry.",
+      "",
+      "**Read-only root filesystem** and dropping Linux capabilities further limit what a compromised process can do."
+    ] },
+    { "type": "code", "title": "Dockerfile", "text": [
+      "FROM registry.access.redhat.com/ubi9/openjdk-21-runtime:1.20",
+      "",
+      "WORKDIR /deployments",
+      "COPY --chown=1001:0 target/booking.jar app.jar",
+      "",
+      "USER 1001                           # never root",
+      "EXPOSE 8080",
+      "ENTRYPOINT [\"java\", \"-jar\", \"app.jar\"]",
+      "",
+      "# scan in CI, fail on critical findings",
+      "trivy image --severity CRITICAL --exit-code 1 \\",
+      "  quay.io/myteam/booking:1.5"
+    ] },
+    { "type": "term", "text": [
+      "**CVE:** Common Vulnerabilities and Exposures, a public ID for a known security flaw.",
+      "",
+      "**Attack surface:** everything an attacker could use: packages, open ports, tools, permissions.",
+      "",
+      "**Distroless image:** an image with only the app and its runtime, without shell or package manager.",
+      "",
+      "**Image signing:** a cryptographic signature proving who built an image and that it wasn't changed."
+    ] },
+    { "type": "source", "text": [
+      "- Docker documentation: Building best practices; Build secrets.",
+      "- Red Hat OpenShift documentation: Creating images, Support arbitrary user ids.",
+      "- Aqua Security: Trivy documentation.",
+      "- Sigstore: cosign documentation."
+    ] }
+  ],
+  "quiz": {
+    "question": "A Dockerfile copies a key file in one step and deletes it in the next. Is the key safe?",
+    "answers": [
+      "Yes, the final image doesn't contain it",
+      "No, it is still in the earlier layer, readable by anyone who can pull the image",
+      "Yes, as long as the container runs as non-root"
+    ],
+    "correct": 2,
+    "explanation": "Each instruction creates a layer, and layers are kept. Deleting in a later layer only hides the file. Use build secrets or runtime secrets instead."
+  }
+}

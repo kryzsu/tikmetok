@@ -1,0 +1,97 @@
+{
+  "title": "Blue-green and canary releases",
+  "scene": {
+    "nodes": [
+      { "id": "phone", "name": "Patients", "icon": "phone", "x": 12, "y": 42 },
+      { "id": "route", "name": "Route", "icon": "balancer", "x": 42, "y": 42, "value": "100% → blue" },
+      { "id": "blue", "name": "Blue: 1.7", "icon": "container", "x": 82, "y": 12, "value": "live" },
+      { "id": "green", "name": "Green: 1.8", "icon": "container", "x": 82, "y": 72, "state": "hidden" }
+    ],
+    "links": [["phone", "route"], ["route", "blue"], ["route", "green"]],
+    "steps": [
+      { "seconds": 8, "caption": "A rolling update mixes old and new pods for a while, and undoing it takes another rollout. Sometimes you want a sharper switch.",
+        "messages": [{ "from": "phone", "to": "route", "text": "book" }, { "from": "route", "to": "blue", "text": "book" }] },
+      { "seconds": 8, "caption": "Blue-green: version 1.8 is deployed next to 1.7, at full size. No patient traffic goes there yet.",
+        "state": { "green": "warn" }, "value": { "green": "deployed, idle" }, "linkState": { "route-green": "broken" } },
+      { "seconds": 8, "caption": "The team tests green through its own internal route: smoke tests, a few real bookings with test patients.",
+        "state": { "green": "ok" }, "value": { "green": "tests ✓" } },
+      { "seconds": 8, "caption": "Switch: the Route now points to green. All traffic moves in one step.",
+        "messages": [{ "from": "route", "to": "green", "text": "book" }],
+        "value": { "route": "100% → green", "green": "live", "blue": "idle (kept)" }, "linkState": { "route-green": "", "route-blue": "broken" } },
+      { "seconds": 8, "caption": "A problem appears? Switch back to blue: rollback in seconds, because blue is still running. The cost: twice the capacity during the release.",
+        "state": { "blue": "highlight" } },
+      { "seconds": 8, "caption": "Canary: instead of all at once, send only 5% of traffic to 1.8 and watch errors and latency.",
+        "messages": [{ "from": "route", "to": "blue", "text": "95%" }, { "from": "route", "to": "green", "text": "5%" }],
+        "state": { "blue": "ok" }, "value": { "route": "95% / 5%", "blue": "live", "green": "canary" }, "linkState": { "route-blue": "" } },
+      { "seconds": 8, "caption": "The canary's error rate rises from 0.1% to 4%. Only 5% of patients were affected. Set the weight back to 0 and investigate.",
+        "state": { "green": "down" }, "value": { "green": "errors 4%", "route": "100% / 0%" }, "linkState": { "route-green": "broken" } },
+      { "seconds": 8, "caption": "With a fixed 1.8.1: 5% → 25% → 50% → 100%, each step only if the metrics stay healthy.",
+        "messages": [{ "from": "route", "to": "green", "text": "100%" }],
+        "state": { "green": "ok" }, "value": { "green": "1.8.1 live", "route": "0% / 100%" }, "linkState": { "route-green": "", "route-blue": "broken" } }
+    ]
+  },
+  "cards": [
+    { "type": "summary", "text": [
+      "**Blue-green:** run old and new side by side, switch all traffic at once, switch back instantly if needed. Needs double capacity.",
+      "",
+      "**Canary:** send a small share of real traffic to the new version, compare metrics, and increase step by step. Limits the damage of a bad release."
+    ] },
+    { "type": "explanation", "text": [
+      "**Compared with rolling update:**",
+      "",
+      "- Rolling: no extra capacity, built in, but old and new run mixed and rollback is another rollout.",
+      "- Blue-green: clean switch and instant rollback; double resources; database changes must work for both versions.",
+      "- Canary: real-user testing with small risk; needs good metrics and traffic splitting.",
+      "",
+      "**On OpenShift:** a Route can split traffic by weight between Services (`alternateBackends`), enough for simple blue-green and canary. Argo Rollouts or a service mesh automate the steps and can stop a canary automatically based on metrics.",
+      "",
+      "**Sticky sessions:** with weighted routes, one user may jump between versions on each request unless sessions are sticky. The router's cookie keeps a user on one backend.",
+      "",
+      "**Database:** both versions use the same database at the same time. Use expand-and-contract migrations: add new columns first, remove old ones only after the old version is gone.",
+      "",
+      "**Feature flags** are a related tool: deploy code switched off, then turn it on for some users without redeploying."
+    ] },
+    { "type": "code", "title": "Route", "text": [
+      "apiVersion: route.openshift.io/v1",
+      "kind: Route",
+      "metadata: { name: booking }",
+      "spec:",
+      "  host: booking.clinic.hu",
+      "  to:",
+      "    kind: Service",
+      "    name: booking-blue",
+      "    weight: 95",
+      "  alternateBackends:",
+      "  - kind: Service",
+      "    name: booking-green",
+      "    weight: 5",
+      "",
+      "# change the split",
+      "oc set route-backends booking booking-blue=0 booking-green=100"
+    ] },
+    { "type": "term", "text": [
+      "**Blue-green deployment:** two full environments; traffic switches from one to the other.",
+      "",
+      "**Canary release:** a new version first receives a small share of real traffic.",
+      "",
+      "**Traffic splitting:** dividing requests between versions by weight.",
+      "",
+      "**Expand and contract:** database changes in steps so that old and new code work at the same time."
+    ] },
+    { "type": "source", "text": [
+      "- Martin Fowler: BlueGreenDeployment; Danilo Sato: CanaryRelease.",
+      "- Red Hat OpenShift documentation: Using route-based deployment strategies.",
+      "- Argo Rollouts documentation."
+    ] }
+  ],
+  "quiz": {
+    "question": "What is the main cost of blue-green compared with a rolling update?",
+    "answers": [
+      "Rollback is slower",
+      "Twice the capacity runs during the release",
+      "Users see a mix of old and new versions"
+    ],
+    "correct": 2,
+    "explanation": "Both full environments run at the same time. In return, rollback is instant, and users don't see a mix of versions."
+  }
+}

@@ -1,0 +1,104 @@
+{
+  "title": "Persistent volumes and StatefulSets",
+  "scene": {
+    "nodes": [
+      { "id": "pod", "name": "postgres-0", "icon": "container", "x": 20, "y": 12 },
+      { "id": "pod1", "name": "postgres-1", "icon": "container", "x": 80, "y": 12, "state": "hidden" },
+      { "id": "pvc", "name": "PVC data-0", "icon": "file", "x": 20, "y": 44, "state": "hidden" },
+      { "id": "pvc1", "name": "PVC data-1", "icon": "file", "x": 80, "y": 44, "state": "hidden" },
+      { "id": "disk", "name": "Disk vol-a12", "icon": "database", "x": 20, "y": 76, "state": "hidden" },
+      { "id": "disk1", "name": "Disk vol-b07", "icon": "database", "x": 80, "y": 76, "state": "hidden" }
+    ],
+    "links": [["pod", "pvc"], ["pvc", "disk"], ["pod1", "pvc1"], ["pvc1", "disk1"]],
+    "steps": [
+      { "seconds": 8, "caption": "A database runs in a pod. Its files live in the container's writable layer.",
+        "value": { "pod": "1 200 bookings" } },
+      { "seconds": 7, "caption": "The pod is rescheduled to another node. The new container starts empty. All bookings are gone.",
+        "state": { "pod": "down" }, "value": { "pod": "0 bookings!" } },
+      { "seconds": 8, "caption": "A PersistentVolumeClaim asks for storage: \"10 GiB, ReadWriteOnce\". The storage class creates a real disk for it.",
+        "state": { "pod": "ok", "pvc": "ok", "disk": "ok" }, "value": { "pod": "", "pvc": "10 GiB RWO", "disk": "bound" } },
+      { "seconds": 8, "caption": "The pod mounts the claim at /var/lib/pgsql/data. Data now lives on the disk, outside the container.",
+        "messages": [{ "from": "pod", "to": "disk", "text": "write" }],
+        "value": { "pod": "1 200 bookings", "disk": "1 200 bookings" } },
+      { "seconds": 8, "caption": "The pod moves to another node again. The disk is detached and attached there, and the data is still there.",
+        "state": { "pod": "highlight" }, "value": { "pod": "moved: 1 200 bookings" } },
+      { "seconds": 9, "caption": "For a replicated database, a Deployment doesn't fit: its pods are interchangeable and share one claim. A StatefulSet gives each pod a fixed name and its own claim.",
+        "state": { "pod": "ok", "pod1": "ok", "pvc1": "ok", "disk1": "ok" }, "value": { "pod": "primary", "pod1": "replica", "pvc1": "10 GiB RWO", "disk1": "bound" } },
+      { "seconds": 8, "caption": "postgres-1 crashes and comes back with the same name, the same DNS entry, and its own disk data-1.",
+        "state": { "pod1": "down" }, "value": { "pod1": "restarting" } },
+      { "seconds": 8, "caption": "In practice an operator (for example for PostgreSQL) also handles failover, backups and upgrades. Many teams use a managed database instead.",
+        "state": { "pod1": "ok" }, "value": { "pod1": "replica" } }
+    ]
+  },
+  "cards": [
+    { "type": "summary", "text": [
+      "Container files disappear when the container is replaced. Data that must survive needs a **PersistentVolume (PV)**, requested through a **PersistentVolumeClaim (PVC)**.",
+      "",
+      "A **StatefulSet** gives each pod a stable name and its own volume: the basis for running databases and Kafka in a cluster."
+    ] },
+    { "type": "explanation", "text": [
+      "**How the parts fit:** the pod mounts a PVC → the PVC is bound to a PV → the PV is a real disk or file share. A **StorageClass** creates PVs on demand (dynamic provisioning).",
+      "",
+      "**Access modes:**",
+      "",
+      "- **ReadWriteOnce (RWO):** one node at a time. Block disks; typical for databases.",
+      "- **ReadWriteMany (RWX):** many nodes at once. File shares (NFS, CephFS); for shared uploads.",
+      "- **ReadOnlyMany (ROX):** many readers.",
+      "",
+      "**Deployment vs. StatefulSet:**",
+      "",
+      "- Deployment pods get random names, are replaced in any order, and share claims.",
+      "- StatefulSet pods are `name-0`, `name-1`…, start and stop in order, keep their own PVC (`volumeClaimTemplates`) and a stable DNS name through a headless Service.",
+      "",
+      "**Reclaim policy:** `Delete` removes the disk when the claim is deleted; `Retain` keeps it. Check it before deleting a namespace.",
+      "",
+      "**A volume is not a backup.** Snapshots and off-cluster backups are still needed."
+    ] },
+    { "type": "code", "title": "YAML", "text": [
+      "apiVersion: apps/v1",
+      "kind: StatefulSet",
+      "metadata: { name: postgres }",
+      "spec:",
+      "  serviceName: postgres            # headless Service: postgres-0.postgres",
+      "  replicas: 2",
+      "  selector: { matchLabels: { app: postgres } }",
+      "  template:",
+      "    metadata: { labels: { app: postgres } }",
+      "    spec:",
+      "      containers:",
+      "      - name: postgres",
+      "        image: registry.redhat.io/rhel9/postgresql-16",
+      "        volumeMounts: [{ name: data, mountPath: /var/lib/pgsql/data }]",
+      "  volumeClaimTemplates:            # one PVC per pod: data-postgres-0, -1",
+      "  - metadata: { name: data }",
+      "    spec:",
+      "      accessModes: [ReadWriteOnce]",
+      "      resources: { requests: { storage: 10Gi } }"
+    ] },
+    { "type": "term", "text": [
+      "**PersistentVolume (PV):** a piece of storage in the cluster.",
+      "",
+      "**PersistentVolumeClaim (PVC):** a request for storage by a user or pod.",
+      "",
+      "**StorageClass:** describes a kind of storage and creates PVs automatically.",
+      "",
+      "**StatefulSet:** manages pods with stable identities and their own persistent volumes.",
+      "",
+      "**Operator:** software that runs a complex application (such as a database) in the cluster, automating operational tasks."
+    ] },
+    { "type": "source", "text": [
+      "- Kubernetes documentation: Persistent Volumes; StatefulSets.",
+      "- Red Hat OpenShift documentation: Understanding persistent storage."
+    ] }
+  ],
+  "quiz": {
+    "question": "Why is a StatefulSet used for a replicated database instead of a Deployment?",
+    "answers": [
+      "Each pod needs a stable identity and its own volume",
+      "StatefulSets start pods faster",
+      "Deployments can't mount volumes"
+    ],
+    "correct": 1,
+    "explanation": "Deployments can mount volumes, but their pods are interchangeable. A primary and replicas each need their own data and a stable name others can reach."
+  }
+}

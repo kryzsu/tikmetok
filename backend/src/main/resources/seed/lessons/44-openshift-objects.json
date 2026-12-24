@@ -1,0 +1,100 @@
+{
+  "title": "OpenShift basics: Route, Service, Deployment, Pod",
+  "scene": {
+    "nodes": [
+      { "id": "phone", "name": "Patient", "icon": "phone", "x": 12, "y": 12 },
+      { "id": "route", "name": "Route", "icon": "balancer", "x": 40, "y": 12, "value": "booking.clinic.hu" },
+      { "id": "svc", "name": "Service", "icon": "balancer", "x": 72, "y": 12, "value": "app=booking" },
+      { "id": "deploy", "name": "Deployment", "icon": "file", "x": 14, "y": 70, "value": "replicas: 2" },
+      { "id": "p1", "name": "Pod", "icon": "container", "x": 54, "y": 70, "value": "10.128.2.14" },
+      { "id": "p2", "name": "Pod", "icon": "container", "x": 86, "y": 70, "value": "10.131.0.7" }
+    ],
+    "links": [["phone", "route"], ["route", "svc"], ["svc", "p1"], ["svc", "p2"], ["deploy", "p1"]],
+    "steps": [
+      { "seconds": 8, "caption": "Follow one booking request through OpenShift. At the bottom: pods, each running the booking container with its own internal IP address." },
+      { "seconds": 8, "caption": "The pods are created by a Deployment. You don't start pods yourself; you write \"2 replicas of booking:1.5\" and OpenShift keeps it true.",
+        "state": { "deploy": "highlight" } },
+      { "seconds": 8, "caption": "A pod dies. The Deployment notices that only 1 runs and starts a new one, with a new IP address.",
+        "state": { "deploy": "ok", "p2": "down" }, "value": { "p2": "crashed" } },
+      { "seconds": 7, "caption": "New pod, new IP. So clients can't remember pod addresses.",
+        "messages": [{ "from": "deploy", "to": "p2", "text": "new pod" }],
+        "state": { "p2": "ok" }, "value": { "p2": "10.129.4.22" } },
+      { "seconds": 8, "caption": "The Service gives a stable name and IP: booking:8080. It finds its pods by label (app=booking) and balances requests across the ready ones.",
+        "messages": [{ "from": "svc", "to": "p1", "text": "request" }, { "from": "svc", "to": "p2", "text": "request" }],
+        "state": { "svc": "highlight" } },
+      { "seconds": 8, "caption": "Other pods in the cluster call http://booking:8080. A Service is only reachable inside the cluster.",
+        "state": { "svc": "ok" } },
+      { "seconds": 8, "caption": "The Route exposes the Service to the outside world with a host name and TLS: https://booking.clinic.hu.",
+        "messages": [{ "from": "phone", "to": "route", "text": "GET /slots" }],
+        "state": { "route": "highlight" } },
+      { "seconds": 8, "caption": "The whole path: patient → Route (router pods) → Service → one ready pod. Each layer can change without the others noticing.",
+        "messages": [{ "from": "route", "to": "svc", "text": "GET /slots" }, { "from": "svc", "to": "p1", "text": "GET /slots" }],
+        "state": { "route": "ok" } }
+    ]
+  },
+  "cards": [
+    { "type": "summary", "text": [
+      "- **Pod:** one or more containers with one IP. Temporary: replaced, not repaired.",
+      "- **Deployment:** desired state (image, replicas); creates and replaces pods.",
+      "- **Service:** stable internal name and IP; balances to ready pods selected by labels.",
+      "- **Route:** public host name (and TLS) pointing to a Service."
+    ] },
+    { "type": "explanation", "text": [
+      "**Declarative:** you describe what should exist (YAML); controllers keep reality matching it. Delete a pod and it comes back, because the Deployment says 2.",
+      "",
+      "**Labels connect everything.** The Deployment stamps `app: booking` on its pods; the Service selects `app: booking`. A typo in a label means a Service with no endpoints.",
+      "",
+      "**Namespaces / projects** group the objects of one team or environment (clinic-dev, clinic-prod) with their own permissions and quotas.",
+      "",
+      "**Route vs. Ingress:** a Route is OpenShift's own object; Kubernetes Ingress also works and is converted into Routes. TLS can end at the router (edge), pass through to the pod (passthrough), or be re-encrypted (reencrypt).",
+      "",
+      "**Debugging the path:** `oc get route,svc,endpoints,pods`. If endpoints are empty, the labels or the readiness probe are the usual cause."
+    ] },
+    { "type": "code", "title": "YAML + oc", "text": [
+      "apiVersion: v1",
+      "kind: Service",
+      "metadata: { name: booking }",
+      "spec:",
+      "  selector: { app: booking }        # must match the pod labels",
+      "  ports: [{ port: 8080, targetPort: 8080 }]",
+      "---",
+      "apiVersion: route.openshift.io/v1",
+      "kind: Route",
+      "metadata: { name: booking }",
+      "spec:",
+      "  host: booking.clinic.hu",
+      "  to: { kind: Service, name: booking }",
+      "  tls: { termination: edge }",
+      "",
+      "# the same with commands",
+      "oc create deployment booking --image=quay.io/myteam/booking:1.5 --replicas=2",
+      "oc expose deployment booking --port=8080",
+      "oc create route edge booking --service=booking --hostname=booking.clinic.hu"
+    ] },
+    { "type": "term", "text": [
+      "**Pod:** the smallest unit OpenShift schedules: containers sharing a network address.",
+      "",
+      "**Deployment:** keeps a number of identical pods running and rolls out changes.",
+      "",
+      "**Service:** a stable virtual address for a set of pods.",
+      "",
+      "**Endpoints:** the current list of ready pod addresses behind a Service.",
+      "",
+      "**Route:** OpenShift object that makes a Service reachable from outside under a host name."
+    ] },
+    { "type": "source", "text": [
+      "- Red Hat OpenShift documentation: Understanding Deployments; Route configuration.",
+      "- Kubernetes documentation: Pods; Services; Labels and Selectors."
+    ] }
+  ],
+  "quiz": {
+    "question": "Why do other services call http://booking:8080 instead of a pod's IP address?",
+    "answers": [
+      "Pod IPs are secret",
+      "Pods are replaced and get new IPs; the Service name stays the same",
+      "Pods can only be reached through a Route"
+    ],
+    "correct": 2,
+    "explanation": "Pods are temporary. The Service keeps a stable name and forwards to whatever ready pods currently match its labels."
+  }
+}

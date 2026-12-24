@@ -3,12 +3,16 @@
   "title": "Distributed Applications",
   "quizEvery": 3,
   "chapters": [
-    { "title": "Why distribute?", "lessons": ["01-why-distribute", "21-tiers-dental-practice", "07-load-balancer", "22-p2p", "23-hybrid-p2p"] },
-    { "title": "Failures on the network", "lessons": ["02-lost-response", "03-idempotency"] },
-    { "title": "Data on several machines", "lessons": ["04-cap", "06-lost-update"] },
-    { "title": "Transactions", "lessons": ["05-saga"] },
-    { "title": "Messaging with Kafka", "lessons": ["08-kafka-at-most-once", "09-kafka-at-least-once"] },
-    { "title": "Containers with Docker", "lessons": ["16-docker-first-container", "17-docker-run-options", "12-docker-image-container", "19-docker-publish", "20-docker-pull-run", "13-docker-layers", "14-docker-volumes", "15-docker-networking", "18-docker-compose"] },
-    { "title": "Autoscaling", "lessons": ["10-autoscale-requests", "11-autoscale-events"] }
+    { "title": "Why distribute?", "lessons": ["01-why-distribute", "21-tiers-dental-practice", "07-load-balancer", "25-microservices-vs-monolith", "26-sync-vs-async", "22-p2p", "23-hybrid-p2p"] },
+    { "title": "Failures on the network", "lessons": ["02-lost-response", "27-timeouts", "28-retries-backoff", "03-idempotency", "29-circuit-breaker", "30-bulkheads"] },
+    { "title": "Data on several machines", "lessons": ["31-replication", "32-read-your-writes", "04-cap", "33-sharding", "34-caching", "06-lost-update", "35-locking"] },
+    { "title": "Transactions", "lessons": ["36-two-phase-commit", "05-saga", "37-outbox"] },
+    { "title": "Messaging with Kafka", "lessons": ["08-kafka-at-most-once", "09-kafka-at-least-once", "39-kafka-exactly-once", "38-kafka-partitions", "40-kafka-dead-letter", "41-choreography-orchestration"] },
+    { "title": "Containers with Docker", "lessons": ["16-docker-first-container", "17-docker-run-options", "12-docker-image-container", "19-docker-publish", "20-docker-pull-run", "13-docker-layers", "43-docker-multi-stage", "42-docker-image-security", "14-docker-volumes", "15-docker-networking", "18-docker-compose"] },
+    { "title": "Running on OpenShift", "lessons": ["44-openshift-objects", "45-openshift-config-secrets", "46-openshift-resources", "24-openshift-probes-rollout", "48-openshift-graceful-shutdown", "49-openshift-blue-green-canary", "47-openshift-storage", "50-openshift-builds", "51-openshift-network-policy"] },
+    { "title": "Autoscaling", "lessons": ["10-autoscale-requests", "11-autoscale-events", "52-scale-down-safely", "53-cluster-autoscaling"] },
+    { "title": "Observability", "lessons": ["54-logs-metrics-traces", "55-distributed-tracing", "56-slo-alerting"] },
+    { "title": "Time and coordination", "lessons": ["57-clocks", "58-leader-election", "59-raft"] },
+    { "title": "Security", "lessons": ["60-service-auth", "61-oidc-login", "62-rate-limiting"] }
   ]
 }

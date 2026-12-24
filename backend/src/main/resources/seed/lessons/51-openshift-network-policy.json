@@ -1,0 +1,96 @@
+{
+  "title": "Network policies: who may talk to whom",
+  "scene": {
+    "nodes": [
+      { "id": "router", "name": "Router", "icon": "balancer", "x": 14, "y": 12 },
+      { "id": "booking", "name": "Booking", "icon": "server", "x": 46, "y": 12 },
+      { "id": "db", "name": "Patient DB", "icon": "database", "x": 86, "y": 12 },
+      { "id": "blog", "name": "Clinic blog", "icon": "server", "x": 50, "y": 70, "value": "WordPress" }
+    ],
+    "links": [["router", "booking"], ["booking", "db"], ["router", "blog"], ["blog", "db"]],
+    "steps": [
+      { "seconds": 8, "caption": "The clinic runs the booking service, its patient database and a public blog in the same cluster.",
+        "messages": [{ "from": "router", "to": "booking", "text": "book" }, { "from": "booking", "to": "db", "text": "SQL" }] },
+      { "seconds": 8, "caption": "By default every pod can reach every other pod. The blog has nothing to do with patients, but it could connect to the patient database.",
+        "state": { "blog": "warn" } },
+      { "seconds": 8, "caption": "An outdated blog plugin is hacked. The attacker is inside the cluster and scans the network. The database port answers.",
+        "messages": [{ "from": "blog", "to": "db", "text": "port 5432?" }],
+        "state": { "blog": "down", "db": "warn" }, "value": { "blog": "compromised" } },
+      { "seconds": 8, "caption": "A NetworkPolicy on the database: allow traffic only from pods labelled app=booking, on port 5432. Everything else is dropped.",
+        "state": { "db": "highlight" }, "value": { "db": "only from booking" }, "linkState": { "blog-db": "broken" } },
+      { "seconds": 7, "caption": "The attacker's connection now times out. Booking still works as before.",
+        "messages": [{ "from": "blog", "to": "db", "text": "port 5432?", "lost": true }, { "from": "booking", "to": "db", "text": "SQL" }] },
+      { "seconds": 8, "caption": "Good practice: start each namespace with \"deny all incoming\", then allow each needed path explicitly: router → booking, booking → database.",
+        "state": { "db": "ok", "booking": "highlight" }, "value": { "booking": "from router only" } },
+      { "seconds": 8, "caption": "Policies can limit outgoing traffic too: booking may call the SMS provider, but not any address on the internet.",
+        "state": { "booking": "ok" }, "value": { "booking": "egress: SMS only" } },
+      { "seconds": 8, "caption": "A NetworkPolicy works on network addresses and ports. Who is calling, and with what rights, is still the job of authentication.",
+        "state": { "blog": "ok" }, "value": { "blog": "patched" } }
+    ]
+  },
+  "cards": [
+    { "type": "summary", "text": [
+      "Pods can reach each other freely by default. **NetworkPolicies** are firewall rules by label: which pods may connect to which pods, on which ports.",
+      "",
+      "Start with **default deny**, then allow only the paths the application needs. A compromised pod then reaches far less."
+    ] },
+    { "type": "explanation", "text": [
+      "**How selection works:** `podSelector` chooses the pods the policy protects. Rules list allowed sources (`from`: pod labels, namespace labels, IP ranges) and ports. As soon as any policy selects a pod for ingress, everything not allowed is denied.",
+      "",
+      "**Typical set for a namespace:**",
+      "",
+      "1. Deny all ingress.",
+      "2. Allow from the OpenShift router namespace to the web pods.",
+      "3. Allow web → database on 5432.",
+      "4. Allow from the monitoring namespace to metrics ports.",
+      "",
+      "**Egress policies** limit outgoing traffic; don't forget DNS (port 53 to the DNS pods), or name lookups fail.",
+      "",
+      "**Testing:** `oc rsh` into a pod and try `curl` or a connection to the port; a denied connection times out rather than being refused.",
+      "",
+      "**Beyond NetworkPolicy:** OpenShift also has AdminNetworkPolicy for cluster-wide rules set by admins, and a service mesh adds identity-based rules with mutual TLS."
+    ] },
+    { "type": "code", "title": "YAML", "text": [
+      "# 1. nothing may connect to pods in this namespace",
+      "apiVersion: networking.k8s.io/v1",
+      "kind: NetworkPolicy",
+      "metadata: { name: deny-all }",
+      "spec:",
+      "  podSelector: {}",
+      "  policyTypes: [Ingress]",
+      "---",
+      "# 2. only booking may reach the database",
+      "apiVersion: networking.k8s.io/v1",
+      "kind: NetworkPolicy",
+      "metadata: { name: db-from-booking }",
+      "spec:",
+      "  podSelector: { matchLabels: { app: patient-db } }",
+      "  ingress:",
+      "  - from: [{ podSelector: { matchLabels: { app: booking } } }]",
+      "    ports: [{ port: 5432, protocol: TCP }]"
+    ] },
+    { "type": "term", "text": [
+      "**NetworkPolicy:** Kubernetes object that controls allowed network connections to and from pods.",
+      "",
+      "**Ingress / egress (in policies):** incoming / outgoing connections of the selected pods.",
+      "",
+      "**Default deny:** block everything, then allow specific traffic.",
+      "",
+      "**Lateral movement:** an attacker moving from a compromised system to others in the same network."
+    ] },
+    { "type": "source", "text": [
+      "- Kubernetes documentation: Network Policies.",
+      "- Red Hat OpenShift documentation: Network policy; Configuring multitenant isolation with network policy."
+    ] }
+  ],
+  "quiz": {
+    "question": "A namespace has no NetworkPolicies. Which pods can connect to the patient database pod?",
+    "answers": [
+      "Only pods in the same Deployment",
+      "None, until a policy allows it",
+      "Any pod in the cluster"
+    ],
+    "correct": 3,
+    "explanation": "Without policies, pod networking is open. Isolation begins only when a policy selects the pod."
+  }
+}

@@ -1,0 +1,81 @@
+{
+  "title": "Sharding: splitting data across databases",
+  "scene": {
+    "nodes": [
+      { "id": "app", "name": "Booking", "icon": "server", "x": 50, "y": 10, "value": "clinic → shard" },
+      { "id": "s1", "name": "Shard A", "icon": "database", "x": 16, "y": 58, "value": "clinics 1–20" },
+      { "id": "s2", "name": "Shard B", "icon": "database", "x": 50, "y": 58, "value": "clinics 21–40" },
+      { "id": "s3", "name": "Shard C", "icon": "database", "x": 84, "y": 58, "state": "hidden" }
+    ],
+    "links": [["app", "s1"], ["app", "s2"], ["app", "s3"]],
+    "steps": [
+      { "seconds": 8, "caption": "The clinic chain has 40 clinics, and one database can't keep up with all the writes. Replicas only help with reads. So the data is split into shards.",
+        "state": { "s1": "hidden", "s2": "hidden" }, "value": { "app": "1 DB: overloaded" } },
+      { "seconds": 8, "caption": "Each shard holds some of the clinics. The clinic ID is the shard key: it decides where a row lives.",
+        "state": { "s1": "ok", "s2": "ok" }, "value": { "app": "clinic → shard" } },
+      { "seconds": 7, "caption": "A booking for clinic 7 goes only to Shard A. Each shard handles half the writes.",
+        "messages": [{ "from": "app", "to": "s1", "text": "clinic 7: book" }, { "from": "app", "to": "s2", "text": "clinic 33: book" }] },
+      { "seconds": 8, "caption": "A good key keeps related data together: everything about one clinic is on one shard, so a clinic's calendar needs one query.",
+        "messages": [{ "from": "app", "to": "s1", "text": "clinic 7 calendar" }] },
+      { "seconds": 8, "caption": "But a report across all clinics must ask every shard and combine the answers. It's slower and more complex.",
+        "messages": [{ "from": "app", "to": "s1", "text": "count all" }, { "from": "app", "to": "s2", "text": "count all" }],
+        "value": { "app": "scatter-gather" } },
+      { "seconds": 8, "caption": "Hot spot: clinic 3, the big city clinic, gets 60% of all bookings. Shard A is overloaded while Shard B is idle.",
+        "messages": [{ "from": "app", "to": "s1", "text": "clinic 3 ×60%" }],
+        "state": { "s1": "down" }, "value": { "s1": "hot: 90% CPU", "s2": "idle: 20%" } },
+      { "seconds": 9, "caption": "Rebalancing: a third shard is added, and clinic 3 gets its own shard. Data has to be moved while the system keeps running.",
+        "messages": [{ "from": "s1", "to": "s3", "text": "move clinic 3" }],
+        "state": { "s1": "ok", "s3": "ok" }, "value": { "s1": "clinics 1–2, 4–20", "s3": "clinic 3", "s2": "clinics 21–40" } },
+      { "seconds": 8, "caption": "A booking that touches two clinics, such as moving a patient between them, now spans two shards and needs a saga or a distributed transaction." }
+    ]
+  },
+  "cards": [
+    { "type": "summary", "text": [
+      "**Sharding (partitioning)** splits data across several databases so that writes and storage scale out.",
+      "",
+      "The **shard key** decides where each row lives. A good key spreads load evenly and keeps data that is used together on one shard."
+    ] },
+    { "type": "explanation", "text": [
+      "**Ways to split:**",
+      "",
+      "- **By range** (clinics 1–20, 21–40): range queries are easy; uneven load is likely.",
+      "- **By hash** (hash(clinic) mod N): even spread; range queries must ask every shard. Plain `mod N` moves almost all data when N changes, so use consistent hashing or many fixed virtual partitions.",
+      "- **By directory:** a lookup table says where each key is; flexible, but the table must be fast and available.",
+      "",
+      "**Costs:**",
+      "",
+      "- Queries across shards (scatter-gather), joins across shards, and global unique constraints become hard.",
+      "- Transactions across shards need 2PC or sagas.",
+      "- Rebalancing moves data while the system runs.",
+      "",
+      "**Before sharding,** try: better indexes, bigger hardware, read replicas, caching, archiving old data. Sharding is hard to undo.",
+      "",
+      "Sharding and replication are combined: each shard is usually a leader with its own followers."
+    ] },
+    { "type": "term", "text": [
+      "**Shard / partition:** one part of the data set, stored on its own node.",
+      "",
+      "**Shard key (partition key):** the field used to decide which shard a row belongs to.",
+      "",
+      "**Hot spot:** a shard that gets far more load than the others.",
+      "",
+      "**Rebalancing:** moving data between shards to even out load or add capacity.",
+      "",
+      "**Scatter-gather:** sending a query to all shards and merging the results."
+    ] },
+    { "type": "source", "text": [
+      "- Martin Kleppmann: Designing Data-Intensive Applications, chapter 6: Partitioning.",
+      "- Apache Kafka documentation: partitions use the same idea for messages."
+    ] }
+  ],
+  "quiz": {
+    "question": "Bookings are sharded by clinic. Which query becomes expensive?",
+    "answers": [
+      "All appointments of clinic 7 next week",
+      "Total bookings of the whole chain last month",
+      "Booking a new appointment at clinic 33"
+    ],
+    "correct": 2,
+    "explanation": "One clinic's data lives on one shard. A chain-wide total must ask every shard and combine the results."
+  }
+}

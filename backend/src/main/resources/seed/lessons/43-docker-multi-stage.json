@@ -1,0 +1,92 @@
+{
+  "title": "Multi-stage builds: leave the build tools behind",
+  "scene": {
+    "nodes": [
+      { "id": "src", "name": "Source code", "icon": "file", "x": 14, "y": 40 },
+      { "id": "build", "name": "Build stage", "icon": "container", "x": 48, "y": 12, "value": "JDK + Maven" },
+      { "id": "run", "name": "Runtime stage", "icon": "container", "x": 48, "y": 70, "state": "hidden" },
+      { "id": "image", "name": "Final image", "icon": "image", "x": 86, "y": 40, "value": "" }
+    ],
+    "links": [["src", "build"], ["build", "image"], ["build", "run"], ["run", "image"]],
+    "steps": [
+      { "seconds": 8, "caption": "To build the booking service you need a JDK, Maven and hundreds of downloaded libraries. To run it you only need a Java runtime and one jar." },
+      { "seconds": 8, "caption": "Single-stage Dockerfile: it starts FROM a Maven image, copies the source and runs mvn package. The build works.",
+        "messages": [{ "from": "src", "to": "build", "text": "COPY src" }],
+        "value": { "build": "mvn package ✓" } },
+      { "seconds": 8, "caption": "But everything stays in the image: JDK, Maven, the local repository, the source code. 850 MB, and compilers that attackers like.",
+        "messages": [{ "from": "build", "to": "image", "text": "everything" }],
+        "state": { "image": "warn" }, "value": { "image": "850 MB" } },
+      { "seconds": 8, "caption": "Multi-stage: the first stage builds. A second FROM starts a fresh, small runtime image.",
+        "state": { "run": "ok", "image": "hidden" }, "value": { "run": "JRE only", "image": "" }, "linkState": { "build-image": "hidden" } },
+      { "seconds": 8, "caption": "COPY --from=build takes only the jar from the first stage. Nothing else crosses over.",
+        "messages": [{ "from": "build", "to": "run", "text": "app.jar" }],
+        "value": { "run": "JRE + app.jar" } },
+      { "seconds": 7, "caption": "The final image contains only the second stage: 210 MB, no Maven, no source.",
+        "messages": [{ "from": "run", "to": "image", "text": "final" }],
+        "state": { "image": "ok" }, "value": { "image": "210 MB" } },
+      { "seconds": 9, "caption": "Layer caching makes rebuilds fast: copy pom.xml and download dependencies first, then copy the source. A code change reuses the dependency layer.",
+        "state": { "build": "highlight" }, "value": { "build": "deps cached ✓" } },
+      { "seconds": 8, "caption": "The build is now the same everywhere: on a laptop, in CI, or in an OpenShift build. Nobody needs Maven installed locally.",
+        "state": { "build": "ok" } }
+    ]
+  },
+  "cards": [
+    { "type": "summary", "text": [
+      "A **multi-stage build** uses several `FROM` stages in one Dockerfile. Build in a large image with all tools; copy only the result into a small runtime image.",
+      "",
+      "The final image is smaller, safer and has no build tools or source code."
+    ] },
+    { "type": "explanation", "text": [
+      "**Only the last stage ships.** Earlier stages are used during the build and then thrown away (they stay in the build cache).",
+      "",
+      "**Order for good caching:** first copy files that change rarely (`pom.xml`), download dependencies, then copy the source. A code change then reuses the dependency layer.",
+      "",
+      "**Cache mounts** (`RUN --mount=type=cache,target=/root/.m2`) keep the Maven repository between builds without putting it in a layer.",
+      "",
+      "**Named stages** (`AS build`) make `COPY --from=build` readable; `docker build --target build` stops after a stage, useful for running tests in CI.",
+      "",
+      "**Spring Boot layered jars** split dependencies and app classes into separate layers, so a code change pushes only a few kilobytes.",
+      "",
+      "**Alternative:** build the jar in CI and copy it into a runtime image. Fine too, but then the build environment lives outside the Dockerfile."
+    ] },
+    { "type": "code", "title": "Dockerfile", "text": [
+      "# --- stage 1: build ---",
+      "FROM maven:3.9-eclipse-temurin-21 AS build",
+      "WORKDIR /src",
+      "COPY pom.xml .",
+      "RUN mvn -q dependency:go-offline        # cached until pom.xml changes",
+      "COPY src ./src",
+      "RUN mvn -q package -DskipTests",
+      "",
+      "# --- stage 2: run ---",
+      "FROM eclipse-temurin:21-jre",
+      "WORKDIR /app",
+      "COPY --from=build /src/target/booking.jar app.jar",
+      "USER 1001",
+      "ENTRYPOINT [\"java\", \"-jar\", \"app.jar\"]"
+    ] },
+    { "type": "term", "text": [
+      "**Stage:** a part of a Dockerfile that starts with FROM.",
+      "",
+      "**COPY --from:** copies files from an earlier stage (or another image) into the current one.",
+      "",
+      "**Build cache:** stored layers from earlier builds, reused when the inputs haven't changed.",
+      "",
+      "**Runtime image:** a base image with only what's needed to run, not to build."
+    ] },
+    { "type": "source", "text": [
+      "- Docker documentation: Multi-stage builds; Optimize cache usage in builds.",
+      "- Spring Boot documentation: Packaging OCI Images, layered jars."
+    ] }
+  ],
+  "quiz": {
+    "question": "In a two-stage Dockerfile, what ends up in the final image?",
+    "answers": [
+      "Only the last stage, plus what it copies from earlier stages",
+      "Both stages, merged",
+      "Only the first stage"
+    ],
+    "correct": 1,
+    "explanation": "Earlier stages are discarded. The final image is the last stage, which takes only the files it explicitly copies with COPY --from."
+  }
+}

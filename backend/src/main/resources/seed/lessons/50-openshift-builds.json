@@ -1,0 +1,98 @@
+{
+  "title": "Building images on OpenShift: S2I and ImageStreams",
+  "scene": {
+    "nodes": [
+      { "id": "git", "name": "Git repository", "icon": "file", "x": 14, "y": 12 },
+      { "id": "build", "name": "BuildConfig", "icon": "container", "x": 50, "y": 12 },
+      { "id": "is", "name": "ImageStream", "icon": "image", "x": 86, "y": 12, "value": "booking:latest" },
+      { "id": "base", "name": "Builder image", "icon": "image", "x": 50, "y": 70, "value": "openjdk-21" },
+      { "id": "deploy", "name": "Deployment", "icon": "server", "x": 86, "y": 70, "value": "image abc1" }
+    ],
+    "links": [["git", "build"], ["build", "is"], ["base", "build"], ["is", "deploy"]],
+    "steps": [
+      { "seconds": 8, "caption": "So far we built images on a laptop or in CI and pushed them. OpenShift can also build them itself, inside the cluster." },
+      { "seconds": 8, "caption": "A BuildConfig says where the source is (Git URL, branch) and how to build. A developer pushes a commit, and a webhook starts a build.",
+        "messages": [{ "from": "git", "to": "build", "text": "webhook: push" }],
+        "state": { "build": "highlight" } },
+      { "seconds": 9, "caption": "Source-to-Image (S2I): no Dockerfile needed. A builder image for Java knows how to run Maven and where to put the jar.",
+        "messages": [{ "from": "base", "to": "build", "text": "S2I scripts" }],
+        "value": { "build": "mvn package…" } },
+      { "seconds": 8, "caption": "The result is pushed to the internal registry and recorded in an ImageStream: a named pointer to image digests.",
+        "messages": [{ "from": "build", "to": "is", "text": "push" }],
+        "state": { "build": "ok", "is": "highlight" }, "value": { "build": "", "is": "latest → def2" } },
+      { "seconds": 8, "caption": "An image trigger on the Deployment watches the ImageStream tag. The new digest starts a rolling update automatically.",
+        "messages": [{ "from": "is", "to": "deploy", "text": "new image def2" }],
+        "state": { "is": "ok", "deploy": "highlight" }, "value": { "deploy": "rolling to def2" } },
+      { "seconds": 8, "caption": "The builder image gets a security update. The BuildConfig has an image-change trigger, so the app is rebuilt on the new base without any commit.",
+        "messages": [{ "from": "base", "to": "build", "text": "base updated" }],
+        "state": { "deploy": "ok", "base": "highlight" }, "value": { "deploy": "image def2", "base": "openjdk-21 (patched)" } },
+      { "seconds": 9, "caption": "Promotion: test passes in dev, so oc tag copies the same digest to booking:prod. Prod deploys the tested image, not a rebuild.",
+        "state": { "base": "ok", "is": "highlight" }, "value": { "is": "prod → def2" } },
+      { "seconds": 8, "caption": "Today many teams use OpenShift Pipelines (Tekton) or external CI for building and keep the cluster for running. S2I is still handy for a fast start.",
+        "state": { "is": "ok" } }
+    ]
+  },
+  "cards": [
+    { "type": "summary", "text": [
+      "- **BuildConfig:** how to build an image (source, strategy, triggers).",
+      "- **S2I:** builds an image from source code using a builder image; no Dockerfile needed. The **Docker strategy** uses your Dockerfile instead.",
+      "- **ImageStream:** named tags pointing to image digests; changes can **trigger** builds and deployments.",
+      "- **Promote** by tagging the tested digest, not by rebuilding."
+    ] },
+    { "type": "explanation", "text": [
+      "**Build strategies:**",
+      "",
+      "- **Source (S2I):** builder image + your source → app image. Consistent builds for many apps of one kind.",
+      "- **Docker:** builds with your Dockerfile (multi-stage works).",
+      "- **Binary:** you upload a jar or directory (`oc start-build --from-file`), handy when CI already built it.",
+      "",
+      "**Triggers:** a Git webhook (GitHub, GitLab, generic), a config change, or an image change of the builder image. The last one rebuilds all apps when the base is patched.",
+      "",
+      "**ImageStreams** are an OpenShift layer over registries: a tag points to a digest; you can import from external registries and get notified when they change. Deployments use the `image.openshift.io/triggers` annotation to follow a tag.",
+      "",
+      "**Same image through environments:** build once in dev, then `oc tag booking:latest booking:test`, later `booking:prod`. A rebuild for prod could produce a different image than the one that was tested.",
+      "",
+      "**Building in the cluster uses its CPU and memory**, so set resource limits on builds, or run them on dedicated nodes."
+    ] },
+    { "type": "code", "title": "oc", "text": [
+      "# S2I build from Git, plus Deployment, Service and ImageStream",
+      "oc new-app java:openjdk-21-ubi8~https://git.example/clinic/booking.git --name=booking",
+      "",
+      "oc start-build booking --follow           # build now",
+      "oc start-build booking --from-file=target/booking.jar   # binary build",
+      "",
+      "oc get is booking                          # tags and digests",
+      "",
+      "# promote the tested image",
+      "oc tag booking:latest booking:prod",
+      "",
+      "# let the Deployment follow an ImageStream tag",
+      "oc set triggers deployment/booking --from-image=booking:prod -c booking"
+    ] },
+    { "type": "term", "text": [
+      "**BuildConfig:** OpenShift object describing how to build an image.",
+      "",
+      "**Source-to-Image (S2I):** a tool that injects source code into a builder image to produce a runnable image.",
+      "",
+      "**Builder image:** an image with the tools and scripts to build one kind of app.",
+      "",
+      "**ImageStream:** OpenShift object that tracks image tags and their digests.",
+      "",
+      "**Image promotion:** moving the same image through environments by tagging."
+    ] },
+    { "type": "source", "text": [
+      "- Red Hat OpenShift documentation: Builds using BuildConfig; Source-to-Image build strategy; Managing image streams.",
+      "- Red Hat OpenShift Pipelines documentation (Tekton)."
+    ] }
+  ],
+  "quiz": {
+    "question": "The image passed testing in the test project. How should it reach production?",
+    "answers": [
+      "Start a new build from the same Git commit in the prod project",
+      "Tag the same image digest for prod",
+      "Copy the source code to the prod cluster"
+    ],
+    "correct": 2,
+    "explanation": "A rebuild can pull newer dependencies or base layers and produce a different image. Tagging the digest guarantees prod runs exactly what was tested."
+  }
+}

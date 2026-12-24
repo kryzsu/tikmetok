@@ -1,0 +1,88 @@
+{
+  "title": "Retries with backoff and jitter",
+  "scene": {
+    "nodes": [
+      { "id": "c1", "name": "Booking pod 1", "icon": "server", "x": 16, "y": 12 },
+      { "id": "c2", "name": "Booking pod 2", "icon": "server", "x": 16, "y": 42 },
+      { "id": "c3", "name": "Booking pod 3", "icon": "server", "x": 16, "y": 72 },
+      { "id": "pay", "name": "Payments", "icon": "card", "x": 80, "y": 42, "value": "load 40%" }
+    ],
+    "links": [["c1", "pay"], ["c2", "pay"], ["c3", "pay"]],
+    "steps": [
+      { "seconds": 7, "caption": "A short network hiccup: one call fails. Trying again a moment later works. A retry hides a brief failure from the user.",
+        "messages": [{ "from": "c1", "to": "pay", "text": "charge", "lost": true }] },
+      { "seconds": 5, "caption": "Retry: same request, same idempotency key, so it can't charge twice.",
+        "messages": [{ "from": "c1", "to": "pay", "text": "charge (retry)" }, { "from": "pay", "to": "c1", "text": "ok" }] },
+      { "seconds": 8, "caption": "Now Payments is overloaded and answers slowly. Every caller retries at once, and again, and again.",
+        "messages": [{ "from": "c1", "to": "pay", "text": "retry" }, { "from": "c2", "to": "pay", "text": "retry" }, { "from": "c3", "to": "pay", "text": "retry" }],
+        "state": { "pay": "warn" }, "value": { "pay": "load 160%" } },
+      { "seconds": 8, "caption": "Retry storm: 3 retries per call quadruple the traffic exactly when Payments can least handle it. It goes down completely.",
+        "messages": [{ "from": "c1", "to": "pay", "text": "retry" }, { "from": "c2", "to": "pay", "text": "retry" }, { "from": "c3", "to": "pay", "text": "retry" }],
+        "state": { "pay": "down" }, "value": { "pay": "load 400%" } },
+      { "seconds": 8, "caption": "Fix 1, exponential backoff: wait longer before each retry: 100 ms, 200 ms, 400 ms, 800 ms. Payments gets room to recover.",
+        "state": { "pay": "warn" }, "value": { "pay": "load 90%", "c1": "next in 400 ms", "c2": "next in 400 ms", "c3": "next in 400 ms" } },
+      { "seconds": 8, "caption": "But all pods failed at the same moment, so they still retry at the same moments, in waves.",
+        "messages": [{ "from": "c1", "to": "pay", "text": "retry" }, { "from": "c2", "to": "pay", "text": "retry" }, { "from": "c3", "to": "pay", "text": "retry" }] },
+      { "seconds": 8, "caption": "Fix 2, jitter: each pod picks a random wait up to the backoff limit. The retries spread out over time.",
+        "messages": [{ "from": "c2", "to": "pay", "text": "retry" }],
+        "state": { "pay": "ok" }, "value": { "pay": "load 55%", "c1": "next in 130 ms", "c2": "now", "c3": "next in 370 ms" } },
+      { "seconds": 8, "caption": "Fix 3, limits: at most 3 attempts, and only for errors that may pass (timeouts, 503). A 400 Bad Request is never retried.",
+        "value": { "c1": "max 3 attempts", "c2": "max 3 attempts", "c3": "max 3 attempts" } }
+    ]
+  },
+  "cards": [
+    { "type": "summary", "text": [
+      "Retries hide short failures, but careless retries multiply load on a service that is already struggling.",
+      "",
+      "Safe retries need: **idempotency**, **exponential backoff**, **jitter**, a **maximum number of attempts**, and retrying **only temporary errors**."
+    ] },
+    { "type": "explanation", "text": [
+      "**What to retry:** timeouts, connection errors, HTTP 503 and 429 (respect `Retry-After`). **Not:** 400, 401, 403, 404, validation errors. They will fail again.",
+      "",
+      "**Backoff formula (\"full jitter\"):** `wait = random(0, min(cap, base × 2^attempt))`. Example: base 100 ms, cap 5 s.",
+      "",
+      "**Retries add up across layers.** If the app retries 3×, its HTTP library 3×, and the load balancer 3×, one user click can become 27 calls. Retry in one layer only.",
+      "",
+      "**Retry budget:** allow retries to add at most, say, 10% extra traffic. When more calls fail, stop retrying and fail fast. A circuit breaker does this.",
+      "",
+      "**Idempotency first:** a retried payment without an idempotency key can charge twice. See the lesson on idempotency."
+    ] },
+    { "type": "code", "title": "Resilience4j", "text": [
+      "RetryConfig config = RetryConfig.custom()",
+      "    .maxAttempts(3)",
+      "    .intervalFunction(IntervalFunction",
+      "        .ofExponentialRandomBackoff(100, 2.0))   // 100 ms, ×2, jitter",
+      "    .retryExceptions(IOException.class, TimeoutException.class)",
+      "    .ignoreExceptions(BadRequestException.class)",
+      "    .build();",
+      "",
+      "Retry retry = Retry.of(\"payments\", config);",
+      "Supplier<Receipt> call = Retry.decorateSupplier(retry,",
+      "    () -> payments.charge(order, idempotencyKey));"
+    ] },
+    { "type": "term", "text": [
+      "**Exponential backoff:** the wait doubles (or grows by a factor) after each failed attempt.",
+      "",
+      "**Jitter:** randomness added to the wait so that clients don't retry in sync.",
+      "",
+      "**Retry storm:** retries from many clients overload a service and keep it down.",
+      "",
+      "**Thundering herd:** many clients act at the same moment, for example after an outage ends."
+    ] },
+    { "type": "source", "text": [
+      "- Marc Brooker, AWS Architecture Blog: Exponential Backoff And Jitter.",
+      "- Amazon Builders' Library: Timeouts, retries, and backoff with jitter.",
+      "- Google SRE book, chapter 22: Addressing Cascading Failures."
+    ] }
+  ],
+  "quiz": {
+    "question": "Why add jitter to exponential backoff?",
+    "answers": [
+      "So that clients that failed together don't all retry at the same moments",
+      "To make each retry faster",
+      "To avoid charging a card twice"
+    ],
+    "correct": 1,
+    "explanation": "Backoff alone keeps synchronized clients synchronized, hitting the service in waves. Random waits spread the retries out. Double charges are prevented by idempotency, not jitter."
+  }
+}

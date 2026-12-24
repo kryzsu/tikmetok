@@ -1,0 +1,104 @@
+{
+  "title": "Cluster autoscaling: when there's no room for new pods",
+  "scene": {
+    "nodes": [
+      { "id": "hpa", "name": "Pod autoscaler", "icon": "server", "x": 16, "y": 10, "value": "wants 8 pods" },
+      { "id": "ca", "name": "Cluster autoscaler", "icon": "server", "x": 84, "y": 10 },
+      { "id": "n1", "name": "Node 1", "icon": "server", "x": 16, "y": 52, "value": "full: 4 pods" },
+      { "id": "n2", "name": "Node 2", "icon": "server", "x": 50, "y": 52, "value": "full: 4 pods" },
+      { "id": "n3", "name": "Node 3", "icon": "server", "x": 84, "y": 52, "state": "hidden" },
+      { "id": "pending", "name": "Pending pods", "icon": "container", "x": 50, "y": 10, "state": "hidden" }
+    ],
+    "links": [["hpa", "pending"], ["ca", "n3"], ["pending", "n3"]],
+    "steps": [
+      { "seconds": 8, "caption": "A flu season campaign: bookings triple. The pod autoscaler asks for more booking pods. So far each node had room." },
+      { "seconds": 8, "caption": "But both nodes are full. The scheduler finds no node with enough unreserved CPU and memory for the requests. The new pods stay Pending.",
+        "messages": [{ "from": "hpa", "to": "pending", "text": "+2 pods" }],
+        "state": { "pending": "warn" }, "value": { "pending": "2 × Pending" } },
+      { "seconds": 8, "caption": "The cluster autoscaler watches for pending pods that can't be scheduled. It asks the cloud or the platform for a new machine.",
+        "messages": [{ "from": "pending", "to": "ca", "text": "unschedulable" }],
+        "state": { "ca": "highlight" }, "value": { "ca": "machine set +1" } },
+      { "seconds": 9, "caption": "A new node takes a few minutes: create the machine, boot, join the cluster, pull images. Meanwhile the existing pods carry the load.",
+        "state": { "n3": "warn" }, "value": { "n3": "booting (3–5 min)" } },
+      { "seconds": 7, "caption": "The node is ready, and the pending pods are scheduled on it.",
+        "messages": [{ "from": "pending", "to": "n3", "text": "schedule 2" }],
+        "state": { "n3": "ok", "pending": "hidden", "ca": "ok" }, "value": { "n3": "2 pods" } },
+      { "seconds": 8, "caption": "The campaign ends and pods scale down. Node 3 is mostly empty. After about 10 minutes below 50% use, the autoscaler moves its pods elsewhere and removes the node.",
+        "state": { "n3": "warn" }, "value": { "n3": "underused", "hpa": "wants 4 pods", "n1": "2 pods", "n2": "2 pods" } },
+      { "seconds": 8, "caption": "It respects PodDisruptionBudgets while emptying the node. Then the machine is deleted, and nobody pays for idle capacity.",
+        "state": { "n3": "hidden" } },
+      { "seconds": 8, "caption": "Because new nodes are slow, keep some headroom for sudden peaks: a minimum node count, or low-priority placeholder pods that give way instantly." }
+    ]
+  },
+  "cards": [
+    { "type": "summary", "text": [
+      "The **pod autoscaler (HPA)** adds pods; the **cluster autoscaler** adds **nodes** when pods can't be scheduled, and removes underused nodes.",
+      "",
+      "It reacts to **Pending pods**, based on their **requests**, not on actual CPU use. New nodes take minutes."
+    ] },
+    { "type": "explanation", "text": [
+      "**Two levels:**",
+      "",
+      "1. HPA: \"booking needs 8 pods\" (seconds).",
+      "2. Scheduler: places pods by requests; if none fit, they are Pending.",
+      "3. Cluster autoscaler: adds a node for them (minutes).",
+      "",
+      "**On OpenShift** this uses a `ClusterAutoscaler` plus a `MachineAutoscaler` per MachineSet, with min and max node counts.",
+      "",
+      "**Requests matter:** pods without requests never look unschedulable, so no node is added; nodes are overloaded instead.",
+      "",
+      "**Scale-down blockers:** pods with local storage, PDBs that allow no eviction, or pods not managed by a controller can keep a node alive.",
+      "",
+      "**Headroom tricks:**",
+      "",
+      "- a higher minimum node count during known peaks,",
+      "- overprovisioning: low-priority \"pause\" pods reserve space; real pods preempt them at once, and the evicted placeholders trigger a new node in the background.",
+      "",
+      "**Costs:** a max node count protects the budget from a runaway autoscaler or a bug creating thousands of pods."
+    ] },
+    { "type": "code", "title": "YAML", "text": [
+      "apiVersion: autoscaling.openshift.io/v1",
+      "kind: ClusterAutoscaler",
+      "metadata: { name: default }",
+      "spec:",
+      "  resourceLimits: { maxNodesTotal: 12 }",
+      "  scaleDown:",
+      "    enabled: true",
+      "    unneededTime: 10m",
+      "---",
+      "apiVersion: autoscaling.openshift.io/v1beta1",
+      "kind: MachineAutoscaler",
+      "metadata: { name: worker-a, namespace: openshift-machine-api }",
+      "spec:",
+      "  minReplicas: 2",
+      "  maxReplicas: 6",
+      "  scaleTargetRef:",
+      "    apiVersion: machine.openshift.io/v1beta1",
+      "    kind: MachineSet",
+      "    name: clinic-worker-a"
+    ] },
+    { "type": "term", "text": [
+      "**Pending pod:** a pod that the scheduler couldn't place on any node yet.",
+      "",
+      "**Cluster autoscaler:** adds and removes nodes based on unschedulable pods and node usage.",
+      "",
+      "**MachineSet:** OpenShift object describing a group of identical machines (nodes).",
+      "",
+      "**Overprovisioning:** keeping spare capacity with placeholder pods for fast scale-up."
+    ] },
+    { "type": "source", "text": [
+      "- Red Hat OpenShift documentation: Applying autoscaling to an OpenShift Container Platform cluster.",
+      "- Kubernetes Autoscaler project: Cluster Autoscaler FAQ."
+    ] }
+  ],
+  "quiz": {
+    "question": "Nodes are at 95% real CPU use, but all pods have tiny requests and fit easily. Will the cluster autoscaler add a node?",
+    "answers": [
+      "Yes, because CPU use is high",
+      "Yes, after 10 minutes",
+      "No, because no pod is pending; it decides by requests"
+    ],
+    "correct": 3,
+    "explanation": "The cluster autoscaler reacts to pods that can't be scheduled. With small requests, every pod fits, so nothing is pending, even though the nodes are overloaded."
+  }
+}

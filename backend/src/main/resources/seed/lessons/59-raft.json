@@ -1,0 +1,85 @@
+{
+  "title": "Consensus with Raft, in plain words",
+  "scene": {
+    "nodes": [
+      { "id": "client", "name": "oc apply", "icon": "laptop", "x": 14, "y": 12 },
+      { "id": "e1", "name": "etcd 1", "icon": "database", "x": 50, "y": 12, "value": "follower" },
+      { "id": "e2", "name": "etcd 2", "icon": "database", "x": 20, "y": 70, "value": "follower" },
+      { "id": "e3", "name": "etcd 3", "icon": "database", "x": 80, "y": 70, "value": "follower" }
+    ],
+    "links": [["client", "e1"], ["e1", "e2"], ["e1", "e3"], ["e2", "e3"]],
+    "steps": [
+      { "seconds": 8, "caption": "OpenShift stores all its objects in etcd: three servers that must agree on every change, even if one fails. That agreement is consensus, and etcd uses Raft." },
+      { "seconds": 8, "caption": "Each node waits a random time for a heartbeat from a leader. etcd 1's timer runs out first. It becomes a candidate for term 5 and asks for votes.",
+        "messages": [{ "from": "e1", "to": "e2", "text": "vote for me? t5" }, { "from": "e1", "to": "e3", "text": "vote for me? t5" }],
+        "state": { "e1": "warn" }, "value": { "e1": "candidate, term 5" } },
+      { "seconds": 7, "caption": "Each node votes once per term. Two votes out of three is a majority, so etcd 1 becomes leader.",
+        "messages": [{ "from": "e2", "to": "e1", "text": "yes" }, { "from": "e3", "to": "e1", "text": "yes" }],
+        "state": { "e1": "highlight" }, "value": { "e1": "leader, term 5" } },
+      { "seconds": 8, "caption": "A change arrives: scale booking to 3. The leader appends it to its log and sends it to the followers.",
+        "messages": [{ "from": "client", "to": "e1", "text": "replicas: 3" }, { "from": "e1", "to": "e2", "text": "entry #900" }, { "from": "e1", "to": "e3", "text": "entry #900" }],
+        "value": { "e2": "has #900", "e3": "has #900" } },
+      { "seconds": 8, "caption": "As soon as a majority (itself plus one follower) has stored the entry, it is committed. The leader answers the client and applies it.",
+        "messages": [{ "from": "e2", "to": "e1", "text": "stored" }, { "from": "e1", "to": "client", "text": "ok" }],
+        "value": { "e1": "leader · #900 committed" } },
+      { "seconds": 8, "caption": "The leader crashes. Heartbeats stop, and etcd 3's timer runs out. It asks for votes for term 6.",
+        "messages": [{ "from": "e3", "to": "e2", "text": "vote? t6" }],
+        "state": { "e1": "down", "e3": "warn" }, "value": { "e1": "down", "e3": "candidate, term 6" } },
+      { "seconds": 8, "caption": "etcd 2 votes only for a candidate whose log is at least as complete as its own. Committed entry #900 is guaranteed to survive.",
+        "messages": [{ "from": "e2", "to": "e3", "text": "yes" }],
+        "state": { "e3": "highlight" }, "value": { "e3": "leader, term 6" } },
+      { "seconds": 9, "caption": "If a second node fails too, the last one has no majority. It refuses writes rather than risk disagreeing. That's why etcd runs 3 or 5 members, never 2 or 4.",
+        "state": { "e2": "down", "e3": "warn" }, "value": { "e2": "down", "e3": "no majority: read-only" } }
+    ]
+  },
+  "cards": [
+    { "type": "summary", "text": [
+      "**Consensus:** several nodes agree on one sequence of changes, despite failures.",
+      "",
+      "**Raft:** elect a leader by majority vote → the leader replicates log entries → an entry is committed once a **majority** stored it.",
+      "",
+      "With **2f+1** nodes it survives **f** failures: 3 nodes tolerate 1, 5 tolerate 2."
+    ] },
+    { "type": "explanation", "text": [
+      "**Why a majority?** Any two majorities overlap in at least one node. So a new leader's majority always includes someone who has every committed entry.",
+      "",
+      "**Terms** are numbered election periods. A node that sees a higher term steps down. Old leaders can't commit anything in a stale term.",
+      "",
+      "**Randomized election timeouts** (e.g. 150–300 ms) make split votes rare: usually one node times out first and wins.",
+      "",
+      "**Even numbers don't help:** 4 nodes need 3 for a majority and still tolerate only 1 failure, like 3 nodes. And more members make every write slower.",
+      "",
+      "**Partitions:** the side with the majority continues; the minority side can't elect a leader or commit, so the two sides never diverge. This is the CP choice from the CAP lesson.",
+      "",
+      "**Where Raft is used:** etcd (Kubernetes and OpenShift), Consul, CockroachDB, TiKV, and Kafka's KRaft mode, which replaced ZooKeeper.",
+      "",
+      "**You rarely implement it**, but you operate it: etcd needs fast disks and low latency between members, and regular backups."
+    ] },
+    { "type": "term", "text": [
+      "**Consensus:** agreement among distributed nodes on a single value or sequence.",
+      "",
+      "**Quorum / majority:** more than half of the members.",
+      "",
+      "**Term:** a numbered period with at most one leader.",
+      "",
+      "**Committed entry:** stored by a majority; it will never be lost or changed.",
+      "",
+      "**etcd:** the consistent key-value store that holds Kubernetes and OpenShift state."
+    ] },
+    { "type": "source", "text": [
+      "- Diego Ongaro, John Ousterhout: In Search of an Understandable Consensus Algorithm (Raft), 2014.",
+      "- The Raft website: raft.github.io (with an interactive visualization).",
+      "- etcd documentation: FAQ, why an odd number of cluster members."
+    ] }
+  ],
+  "quiz": {
+    "question": "An etcd cluster has 5 members. How many can fail while it still accepts writes?",
+    "answers": [
+      "1",
+      "2",
+      "4"
+    ],
+    "correct": 2,
+    "explanation": "Writes need a majority: 3 of 5. So 2 members can fail. With 4 failed, the last one alone is not a majority."
+  }
+}

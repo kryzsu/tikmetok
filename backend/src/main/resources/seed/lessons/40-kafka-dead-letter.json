@@ -1,0 +1,94 @@
+{
+  "title": "Poison messages and the dead-letter topic",
+  "scene": {
+    "nodes": [
+      { "id": "topic", "name": "Topic bookings", "icon": "queue", "x": 14, "y": 40, "value": "lag 0" },
+      { "id": "sms", "name": "SMS service", "icon": "server", "x": 52, "y": 40 },
+      { "id": "retry", "name": "Retry topic", "icon": "queue", "x": 86, "y": 12, "state": "hidden" },
+      { "id": "dlt", "name": "Dead-letter topic", "icon": "queue", "x": 86, "y": 70, "state": "hidden" }
+    ],
+    "links": [["topic", "sms"], ["sms", "retry"], ["sms", "dlt"], ["retry", "sms"]],
+    "steps": [
+      { "seconds": 7, "caption": "The SMS service reads booking events one after another.",
+        "messages": [{ "from": "topic", "to": "sms", "text": "#41 ok" }] },
+      { "seconds": 8, "caption": "Message #42 has a phone number in a broken format. Processing throws an exception.",
+        "messages": [{ "from": "topic", "to": "sms", "text": "#42 phone=\"+36 ??\"" }],
+        "state": { "sms": "warn" }, "value": { "sms": "exception" } },
+      { "seconds": 8, "caption": "The offset isn't committed, so the service reads #42 again, fails again, and again. It will never succeed.",
+        "messages": [{ "from": "topic", "to": "sms", "text": "#42 again" }],
+        "state": { "sms": "down" }, "value": { "sms": "stuck on #42" } },
+      { "seconds": 8, "caption": "All messages behind it wait. Thousands of patients get no confirmation because of one bad message. That's a poison message.",
+        "state": { "topic": "warn" }, "value": { "topic": "lag 3 400" } },
+      { "seconds": 8, "caption": "Fix: retry a few times with a pause, for errors that may pass. Then move the message to a dead-letter topic and continue.",
+        "messages": [{ "from": "sms", "to": "dlt", "text": "#42 + error" }],
+        "state": { "dlt": "ok", "sms": "ok" }, "value": { "dlt": "1 message", "sms": "" } },
+      { "seconds": 7, "caption": "The partition is unblocked, and the backlog is processed.",
+        "messages": [{ "from": "topic", "to": "sms", "text": "#43 … #3442" }],
+        "state": { "topic": "ok" }, "value": { "topic": "lag 0" } },
+      { "seconds": 9, "caption": "A temporary error, such as the SMS provider timing out, shouldn't block the partition either. Send the message to a retry topic that is read again after a delay.",
+        "messages": [{ "from": "sms", "to": "retry", "text": "#3443 (timeout)" }, { "from": "retry", "to": "sms", "text": "#3443 after 1 min" }],
+        "state": { "retry": "ok" } },
+      { "seconds": 8, "caption": "Someone must look at the dead-letter topic: alert on new messages, fix the data or the code, and replay them." }
+    ]
+  },
+  "cards": [
+    { "type": "summary", "text": [
+      "A **poison message** fails every time it's processed. In an ordered log, it blocks everything behind it.",
+      "",
+      "Retry only a few times, then park it in a **dead-letter topic (DLT)** with the error details, and continue. Monitor and replay the DLT."
+    ] },
+    { "type": "explanation", "text": [
+      "**Two kinds of errors:**",
+      "",
+      "- **Permanent:** bad data, unknown version, validation error. Retrying never helps → straight to the DLT.",
+      "- **Temporary:** timeout, 503, database failover. Retrying later helps → retry with backoff, possibly via retry topics.",
+      "",
+      "**Store context with the dead letter:** original topic, partition, offset, exception, timestamp, number of attempts. Spring Kafka adds these as headers.",
+      "",
+      "**Ordering trade-off:** moving a message aside lets later messages overtake it. If a later event for the same booking depends on it (booked → cancelled), consider parking all events for that key until it's resolved.",
+      "",
+      "**Deserialization errors** happen before your code runs; configure an error-handling deserializer so they reach the DLT too.",
+      "",
+      "**Replay:** after fixing, copy messages back to the main topic or a replay topic. Consumers must be idempotent, since some may have been partly processed."
+    ] },
+    { "type": "code", "title": "Spring Kafka", "text": [
+      "@Bean",
+      "DefaultErrorHandler errorHandler(KafkaTemplate<Object, Object> t) {",
+      "    var recoverer = new DeadLetterPublishingRecoverer(t);  // → bookings.DLT",
+      "    var handler = new DefaultErrorHandler(recoverer,",
+      "        new ExponentialBackOff(1_000, 2.0) {{ setMaxElapsedTime(10_000); }});",
+      "    handler.addNotRetryableExceptions(InvalidPhoneException.class);",
+      "    return handler;",
+      "}",
+      "",
+      "// non-blocking retries through retry topics",
+      "@RetryableTopic(attempts = \"4\", backoff = @Backoff(delay = 60_000))",
+      "@KafkaListener(topics = \"bookings\")",
+      "void onBooking(BookingEvent e) { sms.send(e); }"
+    ] },
+    { "type": "term", "text": [
+      "**Poison message (poison pill):** a message that can never be processed successfully.",
+      "",
+      "**Dead-letter topic / queue:** where messages go that couldn't be processed, for later inspection.",
+      "",
+      "**Retry topic:** a topic read after a delay, used to retry without blocking the main partition.",
+      "",
+      "**Head-of-line blocking:** one stuck item at the front blocks all items behind it."
+    ] },
+    { "type": "source", "text": [
+      "- Spring for Apache Kafka documentation: Handling Exceptions; Non-Blocking Retries.",
+      "- Confluent blog: Error Handling Patterns in Kafka.",
+      "- Gregor Hohpe, Bobby Woolf: Enterprise Integration Patterns, Dead Letter Channel."
+    ] }
+  ],
+  "quiz": {
+    "question": "A message fails because a required field is missing. What should the consumer do?",
+    "answers": [
+      "Send it to the dead-letter topic without retrying",
+      "Retry it forever until it succeeds",
+      "Skip it silently and commit the offset"
+    ],
+    "correct": 1,
+    "explanation": "A missing field is a permanent error; retrying never helps and blocks the partition. Skipping silently loses it. The DLT keeps it for someone to fix and replay."
+  }
+}

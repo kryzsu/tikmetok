@@ -1,0 +1,97 @@
+{
+  "title": "SLOs and alerting on what users feel",
+  "scene": {
+    "nodes": [
+      { "id": "users", "name": "Patients", "icon": "phone", "x": 14, "y": 12, "value": "booking works?" },
+      { "id": "svc", "name": "Booking", "icon": "server", "x": 50, "y": 12 },
+      { "id": "db", "name": "DB replica 2", "icon": "database", "x": 86, "y": 12, "value": "CPU 30%" },
+      { "id": "alert", "name": "Alertmanager", "icon": "server", "x": 50, "y": 70, "value": "" },
+      { "id": "pager", "name": "On-call phone", "icon": "phone", "x": 86, "y": 70 }
+    ],
+    "links": [["users", "svc"], ["svc", "db"], ["svc", "alert"], ["alert", "pager"]],
+    "steps": [
+      { "seconds": 8, "caption": "The team had 40 alerts: CPU above 80%, a replica down, disk 70% full… The phone rang every night, mostly for nothing patients noticed." },
+      { "seconds": 8, "caption": "3:12 a.m.: DB replica 2 is at 90% CPU. Alert. The engineer wakes up. Bookings are fine, because the other replicas serve them.",
+        "messages": [{ "from": "alert", "to": "pager", "text": "CPU > 80%" }],
+        "state": { "db": "warn", "pager": "warn" }, "value": { "db": "CPU 90%" } },
+      { "seconds": 8, "caption": "After months of this, people start ignoring alerts. One night a real outage goes unnoticed for an hour.",
+        "state": { "users": "down", "pager": "down" }, "value": { "users": "can't book", "pager": "ignored" } },
+      { "seconds": 9, "caption": "New approach: an SLO, a goal for what users feel. \"99.5% of booking requests in 30 days succeed within 1 second.\"",
+        "state": { "users": "ok", "pager": "ok", "db": "ok", "svc": "highlight" }, "value": { "users": "booking works?", "db": "CPU 30%", "svc": "SLO 99.5% < 1 s" } },
+      { "seconds": 8, "caption": "The other 0.5% is the error budget: about 3.6 hours of failures a month. Using it up slowly is fine; that's what the budget is for.",
+        "value": { "alert": "budget left: 82%" } },
+      { "seconds": 8, "caption": "The busy replica at 3 a.m. doesn't touch the budget, so no page. It shows up in a ticket for the morning.",
+        "state": { "db": "warn", "svc": "ok" }, "value": { "db": "CPU 90% → ticket" } },
+      { "seconds": 9, "caption": "A bad release makes 5% of bookings fail. The budget burns 10 times faster than allowed. That pages at once, because patients are hurt now.",
+        "messages": [{ "from": "alert", "to": "pager", "text": "burn rate 10×" }],
+        "state": { "db": "ok", "svc": "down", "alert": "down", "pager": "warn" }, "value": { "db": "CPU 30%", "alert": "budget burning" } },
+      { "seconds": 8, "caption": "The budget also guides decisions: plenty left means ship features; almost spent means focus on reliability.",
+        "state": { "svc": "ok", "alert": "ok", "pager": "ok" }, "value": { "alert": "budget left: 61%" } }
+    ]
+  },
+  "cards": [
+    { "type": "summary", "text": [
+      "- **SLI:** a measurement of user experience (share of fast, successful requests).",
+      "- **SLO:** the target for it (99.5% over 30 days).",
+      "- **Error budget:** the allowed failures (0.5%).",
+      "",
+      "**Page on symptoms** (the budget burning fast), not on causes like CPU. Causes go to tickets and dashboards."
+    ] },
+    { "type": "explanation", "text": [
+      "**Good SLIs** are measured close to the user: at the load balancer or gateway, per important journey (book, cancel, log in). Ratio of good events to all events.",
+      "",
+      "**Don't aim for 100%.** Users can't tell 99.99% from 100% when their own mobile network fails more often, and every extra nine costs a lot.",
+      "",
+      "**Burn-rate alerts:** compare how fast the budget is used with the allowed rate.",
+      "",
+      "- Fast burn (e.g. 14× over 1 hour): page now.",
+      "- Slow burn (e.g. 3× over 6 hours): open a ticket.",
+      "- Use two windows (long and short) so the alert stops soon after recovery.",
+      "",
+      "**Every page must be actionable:** a human must do something now. Otherwise make it a ticket or delete it. Link each alert to a runbook.",
+      "",
+      "**SLA vs. SLO:** an SLA is a contract with penalties; the internal SLO is stricter so that you notice problems before the SLA is broken."
+    ] },
+    { "type": "code", "title": "Prometheus", "text": [
+      "# SLI: share of good booking requests over 1 hour",
+      "sum(rate(http_server_requests_seconds_count{uri=\"/book\",status!~\"5..\"}[1h]))",
+      "/",
+      "sum(rate(http_server_requests_seconds_count{uri=\"/book\"}[1h]))",
+      "",
+      "# page when the error budget burns 14× too fast (1 h and 5 min windows)",
+      "- alert: BookingErrorBudgetFastBurn",
+      "  expr: |",
+      "    booking:error_ratio:rate1h > (14 * 0.005)",
+      "    and booking:error_ratio:rate5m > (14 * 0.005)",
+      "  labels: { severity: page }",
+      "  annotations:",
+      "    runbook_url: https://wiki.clinic.hu/runbooks/booking-errors"
+    ] },
+    { "type": "term", "text": [
+      "**SLI (service level indicator):** a measured value of service quality.",
+      "",
+      "**SLO (service level objective):** a target value for an SLI over a time window.",
+      "",
+      "**Error budget:** 100% minus the SLO; the failures you can afford.",
+      "",
+      "**Burn rate:** how fast the error budget is used compared with the sustainable rate.",
+      "",
+      "**Alert fatigue:** people stop reacting because there are too many unimportant alerts."
+    ] },
+    { "type": "source", "text": [
+      "- Google SRE book, chapter 4: Service Level Objectives; chapter 6: Monitoring Distributed Systems.",
+      "- Google SRE workbook, chapter 5: Alerting on SLOs.",
+      "- Rob Ewaschuk: My Philosophy on Alerting."
+    ] }
+  ],
+  "quiz": {
+    "question": "Which of these should wake someone up at night?",
+    "answers": [
+      "A database replica at 90% CPU while bookings work normally",
+      "Disk usage at 70%",
+      "Booking errors burning the monthly error budget 14 times faster than allowed"
+    ],
+    "correct": 3,
+    "explanation": "Only the last one means patients are affected now and someone must act. The others are causes to look at during working hours."
+  }
+}

@@ -1,0 +1,98 @@
+{
+  "title": "Logs, metrics and traces",
+  "scene": {
+    "nodes": [
+      { "id": "booking", "name": "Booking pods", "icon": "server", "x": 14, "y": 42 },
+      { "id": "metrics", "name": "Metrics", "icon": "database", "x": 60, "y": 12, "value": "Prometheus" },
+      { "id": "logs", "name": "Logs", "icon": "file", "x": 60, "y": 42, "value": "Loki" },
+      { "id": "traces", "name": "Traces", "icon": "queue", "x": 60, "y": 72, "value": "Tempo" },
+      { "id": "you", "name": "On-call engineer", "icon": "laptop", "x": 88, "y": 42 }
+    ],
+    "links": [["booking", "metrics"], ["booking", "logs"], ["booking", "traces"], ["metrics", "you"], ["logs", "you"], ["traces", "you"]],
+    "steps": [
+      { "seconds": 8, "caption": "Friday 18:05: patients say booking is slow. The engineer can't attach a debugger to 6 pods in production. They need signals the system sends out by itself." },
+      { "seconds": 8, "caption": "Metrics: numbers over time, cheap to store. The graph shows p99 latency jumped from 300 ms to 4 s at 17:58. Something is wrong, and since when.",
+        "messages": [{ "from": "metrics", "to": "you", "text": "p99: 4 s" }],
+        "state": { "metrics": "highlight", "you": "warn" }, "value": { "metrics": "p99 4 s since 17:58" } },
+      { "seconds": 8, "caption": "Metrics tell you that something is wrong and where to look, but not why.",
+        "state": { "metrics": "ok" }, "value": { "metrics": "Prometheus" } },
+      { "seconds": 8, "caption": "Traces: the path of one request through all services, with timings. A slow booking spent 3.7 s waiting for the Rooms service.",
+        "messages": [{ "from": "traces", "to": "you", "text": "Rooms: 3.7 s" }],
+        "state": { "traces": "highlight" }, "value": { "traces": "slow span: Rooms" } },
+      { "seconds": 8, "caption": "Logs: detailed events from inside the code. Filtered by the trace ID, the Rooms log shows: \"connection pool exhausted, waited 3.6 s\".",
+        "messages": [{ "from": "logs", "to": "you", "text": "pool exhausted" }],
+        "state": { "traces": "ok", "logs": "highlight" }, "value": { "traces": "Tempo", "logs": "trace=4bf9…: pool" } },
+      { "seconds": 8, "caption": "Cause found: a new report query holds database connections. The engineer moves it to a separate pool, and latency drops back.",
+        "state": { "logs": "ok", "you": "ok" }, "value": { "logs": "Loki" } },
+      { "seconds": 8, "caption": "The pattern: metrics to detect, traces to locate, logs to explain. The trace ID connects all three." }
+    ]
+  },
+  "cards": [
+    { "type": "summary", "text": [
+      "- **Metrics:** numbers over time (rate, errors, latency). Cheap; best for dashboards and alerts.",
+      "- **Logs:** detailed events with context. Best for explaining what happened.",
+      "- **Traces:** one request's path across services with timings. Best for finding where time goes.",
+      "",
+      "Connect them with a **trace ID** in every log line."
+    ] },
+    { "type": "explanation", "text": [
+      "**What to measure (the RED method) for every service:** Rate of requests, Errors, Duration (latency percentiles). For resources (the USE method): Utilization, Saturation, Errors.",
+      "",
+      "**Good logs:**",
+      "",
+      "- Structured (JSON), so fields can be searched: `level`, `traceId`, `bookingId`.",
+      "- Written to stdout; the platform collects them.",
+      "- No passwords, tokens or unnecessary personal data (patients!).",
+      "- Levels used consistently; don't log every success at INFO in hot paths.",
+      "",
+      "**Metric cardinality:** labels like `patient_id` create one time series per patient and overload Prometheus. Use labels with few values (endpoint, status code).",
+      "",
+      "**OpenTelemetry** is the vendor-neutral standard to produce all three signals; the Java agent instruments HTTP, JDBC and Kafka without code changes.",
+      "",
+      "**On OpenShift:** built-in monitoring (Prometheus, Alertmanager), user workload monitoring for your app's metrics, the logging stack (Loki), and distributed tracing (Tempo)."
+    ] },
+    { "type": "code", "title": "Spring Boot", "text": [
+      "# pom.xml: metrics and traces",
+      "#   spring-boot-starter-actuator",
+      "#   micrometer-registry-prometheus",
+      "#   micrometer-tracing-bridge-otel + opentelemetry-exporter-otlp",
+      "",
+      "# application.yml",
+      "management:",
+      "  endpoints.web.exposure.include: health,prometheus",
+      "  tracing.sampling.probability: 0.1     # trace 10% of requests",
+      "logging:",
+      "  structured.format.console: ecs         # JSON logs (Boot 3.4+)",
+      "",
+      "// custom metric",
+      "registry.counter(\"bookings.created\", \"clinic\", clinicId).increment();"
+    ] },
+    { "type": "term", "text": [
+      "**Observability:** how well you can understand a system's inside from the signals it emits.",
+      "",
+      "**Metric:** a numeric measurement aggregated over time.",
+      "",
+      "**Trace / span:** a trace is one request's journey; a span is one step in it, with start and duration.",
+      "",
+      "**Cardinality:** the number of distinct label combinations of a metric.",
+      "",
+      "**OpenTelemetry:** an open standard and toolkit for metrics, logs and traces."
+    ] },
+    { "type": "source", "text": [
+      "- Google SRE book, chapter 6: Monitoring Distributed Systems (the four golden signals).",
+      "- Tom Wilkie: The RED Method; Brendan Gregg: The USE Method.",
+      "- OpenTelemetry documentation.",
+      "- Red Hat OpenShift documentation: Monitoring; Logging; Distributed tracing."
+    ] }
+  ],
+  "quiz": {
+    "question": "Which signal is best for an alert like \"error rate above 2% for 5 minutes\"?",
+    "answers": [
+      "Metrics",
+      "Logs",
+      "Traces"
+    ],
+    "correct": 1,
+    "explanation": "An error rate is a number over time: exactly what metrics store cheaply and alert systems evaluate. Logs and traces then help explain the cause."
+  }
+}

@@ -1,0 +1,99 @@
+{
+  "title": "Clocks lie: ordering events across machines",
+  "scene": {
+    "nodes": [
+      { "id": "a", "name": "Booking pod A", "icon": "server", "x": 18, "y": 12, "value": "clock 10:00:00.000" },
+      { "id": "b", "name": "Booking pod B", "icon": "server", "x": 82, "y": 12, "value": "clock 09:59:59.800" },
+      { "id": "db", "name": "Database", "icon": "database", "x": 50, "y": 70, "value": "" }
+    ],
+    "links": [["a", "db"], ["b", "db"]],
+    "steps": [
+      { "seconds": 8, "caption": "Every machine has its own clock, and they drift apart. Pod B's clock is 200 ms behind Pod A's, even with time synchronization (NTP).",
+        "state": { "b": "warn" } },
+      { "seconds": 8, "caption": "A patient books Tuesday 10:00 through Pod A. A's clock stamps it 10:00:00.050.",
+        "messages": [{ "from": "a", "to": "db", "text": "book @ .050" }],
+        "state": { "b": "ok" }, "value": { "db": "booked @ 10:00:00.050" } },
+      { "seconds": 8, "caption": "A moment later the patient cancels through Pod B. B's slow clock stamps it 09:59:59.950, earlier than the booking.",
+        "messages": [{ "from": "b", "to": "db", "text": "cancel @ 59.950" }] },
+      { "seconds": 9, "caption": "The rule \"newest timestamp wins\" keeps the booking. The cancel is silently lost, and the patient is charged for an appointment they cancelled.",
+        "state": { "db": "down" }, "value": { "db": "booked (cancel lost!)" } },
+      { "seconds": 8, "caption": "Clocks can even jump backwards when NTP corrects them. A duration measured with wall-clock time can come out negative.",
+        "state": { "a": "warn" }, "value": { "a": "jumped −300 ms" } },
+      { "seconds": 9, "caption": "Fix 1: don't use clocks to order events. Use a version number or sequence from one place: the database row's version, or the Kafka offset of one partition.",
+        "state": { "a": "ok", "db": "ok" }, "value": { "a": "clock 10:00:01.000", "db": "v1 booked → v2 cancelled" } },
+      { "seconds": 9, "caption": "Fix 2: logical clocks. Each node keeps a counter and sends it with every message. A receiver takes the larger value plus one. Cause then always comes before effect.",
+        "messages": [{ "from": "a", "to": "b", "text": "counter 41" }],
+        "value": { "a": "counter 41", "b": "counter 42" } },
+      { "seconds": 8, "caption": "For timeouts and durations, use a monotonic clock (System.nanoTime in Java). It never jumps back, but it only means something on one machine." }
+    ]
+  },
+  "cards": [
+    { "type": "summary", "text": [
+      "Clocks on different machines are **never exactly in sync**, and they can **jump**. Timestamps from different machines can't reliably tell which event came first.",
+      "",
+      "Order events with **versions, sequence numbers or logical clocks**; measure durations with a **monotonic clock**."
+    ] },
+    { "type": "explanation", "text": [
+      "**Two kinds of clock on one machine:**",
+      "",
+      "- **Wall clock** (`Instant.now()`, `System.currentTimeMillis()`): the date and time; can jump forwards or backwards when synchronized.",
+      "- **Monotonic clock** (`System.nanoTime()`): only moves forward; meaningless across machines. Use it for timeouts and measuring latency.",
+      "",
+      "**How far apart?** With NTP, typically a few milliseconds in a data centre, worse across the internet, much worse when a VM pauses or NTP fails.",
+      "",
+      "**Last-write-wins (LWW)** with timestamps silently drops writes when clocks disagree. Some databases use it by default for conflict resolution; know when yours does.",
+      "",
+      "**Logical clocks:**",
+      "",
+      "- **Lamport clock:** one counter; gives an order consistent with cause and effect.",
+      "- **Vector clock:** one counter per node; can also detect that two events were concurrent (a real conflict).",
+      "- **Hybrid logical clocks** combine physical time and a counter (used by CockroachDB and others).",
+      "",
+      "**Google Spanner** uses GPS and atomic clocks with a known uncertainty interval and waits it out, which is too expensive for most systems.",
+      "",
+      "**Timestamps are still fine for humans:** log lines and \"booked at 10:00\" shown to a patient. Just don't let them decide correctness."
+    ] },
+    { "type": "code", "title": "Java", "text": [
+      "// wrong: wall clock for durations",
+      "long start = System.currentTimeMillis();",
+      "call();",
+      "long ms = System.currentTimeMillis() - start;    // can be negative",
+      "",
+      "// right: monotonic clock",
+      "long t0 = System.nanoTime();",
+      "call();",
+      "Duration d = Duration.ofNanos(System.nanoTime() - t0);",
+      "",
+      "// Lamport clock",
+      "long counter;",
+      "long onSend()          { return ++counter; }",
+      "void onReceive(long r) { counter = Math.max(counter, r) + 1; }"
+    ] },
+    { "type": "term", "text": [
+      "**Clock skew / drift:** the difference between clocks / how fast it grows.",
+      "",
+      "**NTP:** Network Time Protocol, synchronizes clocks over the network.",
+      "",
+      "**Monotonic clock:** a clock that never goes backwards.",
+      "",
+      "**Lamport clock:** a logical counter that orders events consistently with causality.",
+      "",
+      "**Last-write-wins:** conflict resolution that keeps the write with the highest timestamp."
+    ] },
+    { "type": "source", "text": [
+      "- Leslie Lamport: Time, Clocks, and the Ordering of Events in a Distributed System (1978).",
+      "- Martin Kleppmann: Designing Data-Intensive Applications, chapter 8: Unreliable Clocks.",
+      "- Java SE API: System.nanoTime."
+    ] }
+  ],
+  "quiz": {
+    "question": "Two pods write the same record. Which is the safest way to decide which write is newer?",
+    "answers": [
+      "Compare the pods' wall-clock timestamps",
+      "Use a version number that the database increments on every write",
+      "Compare System.nanoTime() values from both pods"
+    ],
+    "correct": 2,
+    "explanation": "Wall clocks disagree and jump; nanoTime values from different machines can't be compared at all. A version assigned in one place gives a reliable order."
+  }
+}

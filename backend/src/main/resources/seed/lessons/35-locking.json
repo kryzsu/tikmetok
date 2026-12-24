@@ -1,0 +1,100 @@
+{
+  "title": "Optimistic or pessimistic locking?",
+  "scene": {
+    "nodes": [
+      { "id": "anna", "name": "Receptionist Anna", "icon": "laptop", "x": 16, "y": 12 },
+      { "id": "ben", "name": "Receptionist Ben", "icon": "laptop", "x": 16, "y": 72 },
+      { "id": "db", "name": "Database", "icon": "database", "x": 76, "y": 42, "value": "Tue 10:00 free · v7" }
+    ],
+    "links": [["anna", "db"], ["ben", "db"]],
+    "steps": [
+      { "seconds": 7, "caption": "Two receptionists open the same slot, Tuesday 10:00, at the same moment. This is the lost update problem again.",
+        "messages": [{ "from": "anna", "to": "db", "text": "read slot" }, { "from": "ben", "to": "db", "text": "read slot" }],
+        "value": { "anna": "sees v7", "ben": "sees v7" } },
+      { "seconds": 8, "caption": "Pessimistic locking: Anna locks the row when she reads it (SELECT … FOR UPDATE). Nobody else may change it until she is done.",
+        "messages": [{ "from": "anna", "to": "db", "text": "FOR UPDATE" }],
+        "state": { "db": "highlight" }, "value": { "db": "locked by Anna", "ben": "" } },
+      { "seconds": 7, "caption": "Ben's request has to wait for the lock.",
+        "messages": [{ "from": "ben", "to": "db", "text": "FOR UPDATE" }],
+        "state": { "ben": "warn" }, "value": { "ben": "waiting…" } },
+      { "seconds": 8, "caption": "Anna books for Mrs. Kovács and commits. Then Ben's read goes through and shows the slot is taken. Nothing is lost.",
+        "state": { "db": "ok", "ben": "ok" }, "value": { "db": "Kovács · v8", "ben": "sees: taken", "anna": "" } },
+      { "seconds": 8, "caption": "The downside: if Anna goes for coffee with the screen open, the lock blocks everyone. Locks must be short, inside one transaction.",
+        "state": { "anna": "warn" }, "value": { "anna": "coffee ☕" } },
+      { "seconds": 8, "caption": "Optimistic locking: no lock at all. Each row has a version number. Both read version 8.",
+        "messages": [{ "from": "anna", "to": "db", "text": "read" }, { "from": "ben", "to": "db", "text": "read" }],
+        "state": { "anna": "ok" }, "value": { "anna": "sees v8", "ben": "sees v8" } },
+      { "seconds": 8, "caption": "Anna saves first: UPDATE … WHERE version = 8. One row changes, and the version becomes 9.",
+        "messages": [{ "from": "anna", "to": "db", "text": "save if v8" }],
+        "value": { "db": "Szabó · v9" } },
+      { "seconds": 9, "caption": "Ben saves: WHERE version = 8 now matches no row. He gets a conflict, reloads, and sees the slot is taken.",
+        "messages": [{ "from": "ben", "to": "db", "text": "save if v8" }, { "from": "db", "to": "ben", "text": "0 rows: conflict" }],
+        "state": { "ben": "warn" }, "value": { "ben": "reload & retry" } }
+    ]
+  },
+  "cards": [
+    { "type": "summary", "text": [
+      "**Pessimistic:** lock first, then change. Others wait. Good when conflicts are frequent and the work is short.",
+      "",
+      "**Optimistic:** change without locking, check a version when saving. A conflict is detected and the loser retries. Good when conflicts are rare or users think for a long time."
+    ] },
+    { "type": "explanation", "text": [
+      "**Pessimistic locking**",
+      "",
+      "- `SELECT … FOR UPDATE` holds a row lock until commit.",
+      "- Keep transactions short; never hold a lock while waiting for a user.",
+      "- Watch for **deadlocks**: A locks slot 1 then wants slot 2, B locks slot 2 then wants slot 1. The database kills one of them. Lock in a fixed order.",
+      "- `NOWAIT` or `SKIP LOCKED` avoid waiting (useful for job queues).",
+      "",
+      "**Optimistic locking**",
+      "",
+      "- Add a `version` column; every update checks and increments it.",
+      "- Works across HTTP requests: send the version to the browser and back (or use an ETag with `If-Match`; a mismatch returns 412).",
+      "- On conflict: reload and show the user what changed, or retry automatically if the change can be reapplied.",
+      "",
+      "**Neither replaces a constraint.** A unique index on (room, time) is the last line of defence against double booking."
+    ] },
+    { "type": "code", "title": "JPA", "text": [
+      "@Entity",
+      "class Slot {",
+      "    @Id Long id;",
+      "    String patient;",
+      "    @Version long version;          // optimistic: checked on save",
+      "}",
+      "",
+      "// optimistic: throws OptimisticLockException on conflict",
+      "slot.setPatient(\"Szabó\");",
+      "",
+      "// pessimistic: SELECT ... FOR UPDATE",
+      "Slot s = em.find(Slot.class, id, LockModeType.PESSIMISTIC_WRITE);",
+      "",
+      "-- plain SQL, optimistic",
+      "UPDATE slot SET patient = 'Szabó', version = version + 1",
+      " WHERE id = 42 AND version = 8;     -- 0 rows = conflict"
+    ] },
+    { "type": "term", "text": [
+      "**Pessimistic locking:** preventing conflicts by locking data before changing it.",
+      "",
+      "**Optimistic locking (optimistic concurrency control):** detecting conflicts at save time with a version check.",
+      "",
+      "**Deadlock:** two transactions each wait for a lock the other holds.",
+      "",
+      "**ETag:** an HTTP header identifying a version of a resource, used with If-Match for safe updates."
+    ] },
+    { "type": "source", "text": [
+      "- PostgreSQL documentation: Explicit Locking (row-level locks, FOR UPDATE, SKIP LOCKED).",
+      "- Jakarta Persistence specification: Optimistic Locking and @Version.",
+      "- RFC 9110: HTTP Semantics, If-Match and 412 Precondition Failed."
+    ] }
+  ],
+  "quiz": {
+    "question": "Receptionists edit a patient record in a form for several minutes, and two rarely edit the same record. Which approach fits?",
+    "answers": [
+      "Pessimistic: lock the row while the form is open",
+      "No protection is needed because conflicts are rare",
+      "Optimistic: save with a version check and handle the rare conflict"
+    ],
+    "correct": 3,
+    "explanation": "A lock held for minutes would block others and may never be released. Rare conflicts are cheap to detect with a version check. \"Rare\" still happens, so some protection is needed."
+  }
+}

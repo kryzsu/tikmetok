@@ -1,0 +1,95 @@
+{
+  "title": "Outbox: save and send without losing either",
+  "scene": {
+    "nodes": [
+      { "id": "app", "name": "Booking", "icon": "server", "x": 16, "y": 12 },
+      { "id": "db", "name": "Database", "icon": "database", "x": 16, "y": 70 },
+      { "id": "relay", "name": "Outbox relay", "icon": "server", "x": 52, "y": 70, "state": "hidden" },
+      { "id": "kafka", "name": "Kafka", "icon": "queue", "x": 84, "y": 40 }
+    ],
+    "links": [["app", "db"], ["app", "kafka"], ["db", "relay"], ["relay", "kafka"]],
+    "steps": [
+      { "seconds": 7, "caption": "A booking is saved in the database, and a BookingCreated event must go to Kafka so that SMS and billing can react." },
+      { "seconds": 7, "caption": "First try: save, commit, then send. The database commits.",
+        "messages": [{ "from": "app", "to": "db", "text": "INSERT booking" }],
+        "value": { "db": "booking ✓" } },
+      { "seconds": 8, "caption": "The pod crashes before sending. The booking exists, but no SMS and no invoice ever happen. Nobody notices.",
+        "messages": [{ "from": "app", "to": "kafka", "text": "BookingCreated", "lost": true }],
+        "state": { "app": "down" }, "value": { "app": "crashed" } },
+      { "seconds": 8, "caption": "Send first, then commit? Then a failed commit leaves an event about a booking that doesn't exist. You can't make two systems agree with two separate writes.",
+        "state": { "app": "ok" }, "value": { "app": "", "db": "" } },
+      { "seconds": 8, "caption": "Outbox: in the same database transaction, save the booking and a row in an outbox table. One commit: both or neither.",
+        "messages": [{ "from": "app", "to": "db", "text": "booking + outbox" }],
+        "state": { "db": "highlight" }, "value": { "db": "booking ✓ · outbox: 1" } },
+      { "seconds": 8, "caption": "A separate relay reads new outbox rows and publishes them to Kafka.",
+        "messages": [{ "from": "db", "to": "relay", "text": "new rows" }, { "from": "relay", "to": "kafka", "text": "BookingCreated" }],
+        "state": { "relay": "ok", "db": "ok" } },
+      { "seconds": 8, "caption": "Only after Kafka confirms is the row marked as sent. If the relay crashes in between, it sends the row again after restart.",
+        "messages": [{ "from": "kafka", "to": "relay", "text": "ack" }],
+        "value": { "db": "booking ✓ · outbox: 0" } },
+      { "seconds": 8, "caption": "So delivery is at least once: an event may arrive twice. Consumers must be idempotent, using the event ID." }
+    ]
+  },
+  "cards": [
+    { "type": "summary", "text": [
+      "**Dual-write problem:** writing to a database and sending a message are two separate operations; a crash between them leaves the systems disagreeing.",
+      "",
+      "**Outbox pattern:** write the business data and the event into the same database in one transaction. A relay publishes the event afterwards, at least once."
+    ] },
+    { "type": "explanation", "text": [
+      "**Two ways to run the relay:**",
+      "",
+      "- **Polling publisher:** a job reads unsent rows every second (`SELECT … FOR UPDATE SKIP LOCKED`), publishes them, marks them sent. Simple.",
+      "- **Change data capture (CDC):** a tool such as Debezium reads the database's transaction log and publishes new outbox rows. Low latency, no polling load.",
+      "",
+      "**Ordering:** publish rows in insert order per aggregate (for example, use the booking ID as Kafka key) so that consumers see Created before Cancelled.",
+      "",
+      "**Duplicates:** a crash after publishing but before marking the row repeats the event. Give every event a unique ID; consumers store processed IDs (inbox) or make updates idempotent.",
+      "",
+      "**Cleanup:** delete or archive sent rows, or the table grows forever.",
+      "",
+      "**The reverse direction, inbox:** a consumer stores the event ID together with its own changes in one transaction, so a redelivered event is skipped."
+    ] },
+    { "type": "code", "title": "SQL + Java", "text": [
+      "CREATE TABLE outbox (",
+      "  id         uuid PRIMARY KEY,",
+      "  aggregate  text NOT NULL,          -- Kafka key, e.g. booking id",
+      "  type       text NOT NULL,          -- BookingCreated",
+      "  payload    jsonb NOT NULL,",
+      "  created_at timestamptz DEFAULT now(),",
+      "  sent_at    timestamptz",
+      ");",
+      "",
+      "@Transactional",
+      "public void book(Booking b) {",
+      "    bookings.save(b);",
+      "    outbox.save(new OutboxEvent(UUID.randomUUID(), b.id(),",
+      "        \"BookingCreated\", toJson(b)));   // same transaction",
+      "}"
+    ] },
+    { "type": "term", "text": [
+      "**Dual write:** updating two systems separately, without a shared transaction.",
+      "",
+      "**Outbox table:** a table of events waiting to be published, written in the business transaction.",
+      "",
+      "**Change data capture (CDC):** reading a database's change log to stream its changes.",
+      "",
+      "**Inbox / idempotent consumer:** remembering processed message IDs to ignore duplicates."
+    ] },
+    { "type": "source", "text": [
+      "- Chris Richardson: microservices.io, Pattern: Transactional outbox.",
+      "- Debezium documentation: Outbox Event Router.",
+      "- Gunnar Morling: Reliable Microservices Data Exchange With the Outbox Pattern."
+    ] }
+  ],
+  "quiz": {
+    "question": "Why does the outbox pattern deliver events at least once rather than exactly once?",
+    "answers": [
+      "Because Kafka can't store events durably",
+      "Because the database transaction may commit only half of the rows",
+      "Because the relay may crash after publishing but before marking the row as sent"
+    ],
+    "correct": 3,
+    "explanation": "After restart, the relay sees the row as unsent and publishes it again. The single transaction guarantees the event isn't lost, not that it's sent only once."
+  }
+}

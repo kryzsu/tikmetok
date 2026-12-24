@@ -1,0 +1,95 @@
+{
+  "title": "Scaling down and node maintenance without outages",
+  "scene": {
+    "nodes": [
+      { "id": "hpa", "name": "Autoscaler", "icon": "server", "x": 50, "y": 10, "value": "6 pods" },
+      { "id": "n1", "name": "Node 1", "icon": "server", "x": 18, "y": 44, "value": "booking ×3" },
+      { "id": "n2", "name": "Node 2", "icon": "server", "x": 82, "y": 44, "value": "booking ×3" },
+      { "id": "admin", "name": "Admin", "icon": "laptop", "x": 50, "y": 76 }
+    ],
+    "links": [["hpa", "n1"], ["hpa", "n2"], ["admin", "n1"], ["admin", "n2"]],
+    "steps": [
+      { "seconds": 8, "caption": "Monday rush is over. Load falls, and the autoscaler wants fewer booking pods." },
+      { "seconds": 8, "caption": "Scaling down too fast is risky: a short dip at lunch, then the afternoon peak, and the pods are gone again. The HPA waits 5 minutes of low load before removing pods.",
+        "value": { "hpa": "low for 5 min → 3" } },
+      { "seconds": 7, "caption": "Removed pods shut down gracefully, like in a rollout: no request is cut off.",
+        "messages": [{ "from": "hpa", "to": "n1", "text": "remove 2" }, { "from": "hpa", "to": "n2", "text": "remove 1" }],
+        "value": { "hpa": "3 pods", "n1": "booking ×1", "n2": "booking ×2" } },
+      { "seconds": 8, "caption": "Tuesday night: the admin drains Node 2 to install updates. Draining evicts all its pods at once.",
+        "messages": [{ "from": "admin", "to": "n2", "text": "oc adm drain" }],
+        "state": { "n2": "warn" }, "value": { "n2": "draining" } },
+      { "seconds": 8, "caption": "Without protection, both booking pods on Node 2 are evicted together. Only 1 pod is left for the night shift, and it's overloaded.",
+        "state": { "n1": "down" }, "value": { "n1": "1 pod, overloaded", "n2": "empty" } },
+      { "seconds": 9, "caption": "A PodDisruptionBudget says: at least 2 booking pods must stay available. Drain now evicts one pod, waits for its replacement on Node 1, then the next.",
+        "messages": [{ "from": "n2", "to": "n1", "text": "1 pod at a time" }],
+        "state": { "n1": "ok", "n2": "warn" }, "value": { "n1": "booking ×2", "n2": "booking ×1 (waiting)" } },
+      { "seconds": 7, "caption": "Node 2 is empty, gets its updates and reboots. Service never dropped below 2 pods.",
+        "messages": [{ "from": "n2", "to": "n1", "text": "last pod" }],
+        "state": { "n2": "ok" }, "value": { "n1": "booking ×3", "n2": "updating" } },
+      { "seconds": 8, "caption": "Spread matters too: if all pods ran on one node, a single node failure would stop booking. Topology spread rules keep pods on different nodes and zones.",
+        "value": { "n2": "booking ×1", "n1": "booking ×2" } }
+    ]
+  },
+  "cards": [
+    { "type": "summary", "text": [
+      "- **Scale down slowly:** a stabilization window avoids removing pods during short dips.",
+      "- **PodDisruptionBudget (PDB):** limits how many pods voluntary disruptions (drains, upgrades) may take down at once.",
+      "- **Spread pods** across nodes and zones, so one failure doesn't take all of them."
+    ] },
+    { "type": "explanation", "text": [
+      "**Voluntary vs. involuntary disruptions:** a PDB protects against planned actions (drain, cluster upgrade, autoscaler removing a node). It can't stop a node crash; only spreading and enough replicas help there.",
+      "",
+      "**PDB settings:** `minAvailable: 2` or `maxUnavailable: 1`. Don't set `minAvailable` equal to the replica count: then no pod may ever be evicted and drains hang.",
+      "",
+      "**HPA scale-down behaviour:** `stabilizationWindowSeconds` (default 300 for scale-down) and policies like \"at most 50% of pods per minute\".",
+      "",
+      "**Spreading:** `topologySpreadConstraints` with `topologyKey: kubernetes.io/hostname` (nodes) or `topology.kubernetes.io/zone` (zones). Pod anti-affinity is the older way.",
+      "",
+      "**At least 2 replicas** for anything users depend on, plus a PDB, plus graceful shutdown: together they make node maintenance invisible."
+    ] },
+    { "type": "code", "title": "YAML", "text": [
+      "apiVersion: policy/v1",
+      "kind: PodDisruptionBudget",
+      "metadata: { name: booking }",
+      "spec:",
+      "  minAvailable: 2",
+      "  selector: { matchLabels: { app: booking } }",
+      "---",
+      "# in the HorizontalPodAutoscaler",
+      "behavior:",
+      "  scaleDown:",
+      "    stabilizationWindowSeconds: 300",
+      "    policies: [{ type: Percent, value: 50, periodSeconds: 60 }]",
+      "---",
+      "# in the Deployment's pod spec",
+      "topologySpreadConstraints:",
+      "- maxSkew: 1",
+      "  topologyKey: kubernetes.io/hostname",
+      "  whenUnsatisfiable: ScheduleAnyway",
+      "  labelSelector: { matchLabels: { app: booking } }"
+    ] },
+    { "type": "term", "text": [
+      "**Drain:** evicting all pods from a node before maintenance.",
+      "",
+      "**PodDisruptionBudget:** the minimum number (or maximum unavailable) of pods during voluntary disruptions.",
+      "",
+      "**Stabilization window:** how long the autoscaler looks back before scaling down.",
+      "",
+      "**Topology spread:** distributing pods evenly across nodes, zones or regions."
+    ] },
+    { "type": "source", "text": [
+      "- Kubernetes documentation: Disruptions; Specifying a Disruption Budget; Horizontal Pod Autoscaling, configurable scaling behavior; Pod Topology Spread Constraints.",
+      "- Red Hat OpenShift documentation: Understanding how to use pod disruption budgets."
+    ] }
+  ],
+  "quiz": {
+    "question": "A Deployment has 3 replicas and a PDB with minAvailable: 3. What happens when an admin drains a node with one of these pods?",
+    "answers": [
+      "The drain waits forever, because no pod may be evicted",
+      "The pod is evicted immediately",
+      "The PDB is ignored during drains"
+    ],
+    "correct": 1,
+    "explanation": "Evicting any pod would leave 2 available, below the budget. Drain keeps retrying and never finishes. Use minAvailable below the replica count."
+  }
+}

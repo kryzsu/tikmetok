@@ -1,0 +1,91 @@
+{
+  "title": "Cascading failure and bulkheads",
+  "scene": {
+    "nodes": [
+      { "id": "phone", "name": "Patients", "icon": "phone", "x": 12, "y": 40 },
+      { "id": "booking", "name": "Booking", "icon": "server", "x": 44, "y": 40, "value": "pool: 200 threads" },
+      { "id": "pay", "name": "Payments", "icon": "card", "x": 84, "y": 12 },
+      { "id": "rooms", "name": "Rooms", "icon": "warehouse", "x": 84, "y": 42 },
+      { "id": "xray", "name": "X-ray archive", "icon": "database", "x": 84, "y": 72 }
+    ],
+    "links": [["phone", "booking"], ["booking", "pay"], ["booking", "rooms"], ["booking", "xray"]],
+    "steps": [
+      { "seconds": 7, "caption": "Booking calls three services. All calls share one pool of 200 threads.",
+        "messages": [{ "from": "booking", "to": "pay", "text": "charge" }, { "from": "booking", "to": "rooms", "text": "free room?" }, { "from": "booking", "to": "xray", "text": "get image" }] },
+      { "seconds": 8, "caption": "The X-ray archive becomes very slow. Its calls hang until their timeout, and the threads waiting for it pile up.",
+        "messages": [{ "from": "booking", "to": "xray", "text": "get image" }],
+        "state": { "xray": "warn" }, "value": { "xray": "10 s per call", "booking": "150 threads on X-ray" } },
+      { "seconds": 8, "caption": "Soon all 200 threads wait for the archive. Payments and Rooms are fine, but Booking has no thread left to call them.",
+        "state": { "booking": "down" }, "value": { "booking": "200 / 200 on X-ray" }, "linkState": { "booking-pay": "broken", "booking-rooms": "broken" } },
+      { "seconds": 8, "caption": "Patients can't book at all. The failure spread from a minor feature to the whole service, and next to the services that call Booking. That's a cascading failure.",
+        "state": { "phone": "down" }, "value": { "phone": "can't book" } },
+      { "seconds": 8, "caption": "Bulkheads, like the walls in a ship's hull: each dependency gets its own limited pool. Payments 80 threads, Rooms 80, X-ray 20.",
+        "state": { "booking": "ok", "phone": "ok" }, "value": { "booking": "80 · 80 · 20", "phone": "" }, "linkState": { "booking-pay": "", "booking-rooms": "" } },
+      { "seconds": 8, "caption": "The archive is slow again. Only its 20 threads fill up; extra X-ray calls are refused at once.",
+        "messages": [{ "from": "booking", "to": "xray", "text": "get image" }],
+        "state": { "xray": "down" }, "value": { "booking": "X-ray pool full", "xray": "slow" }, "linkState": { "booking-xray": "broken" } },
+      { "seconds": 8, "caption": "Payments and Rooms keep their threads. Booking still works; only the X-ray preview shows \"unavailable\".",
+        "messages": [{ "from": "booking", "to": "pay", "text": "charge" }, { "from": "booking", "to": "rooms", "text": "free room?" }, { "from": "booking", "to": "phone", "text": "booked ✓" }] },
+      { "seconds": 8, "caption": "Bulkheads also work at larger scale: separate pods, separate clusters, or separate instances per customer group." }
+    ]
+  },
+  "cards": [
+    { "type": "summary", "text": [
+      "**Cascading failure:** one slow or broken part uses up shared resources (threads, connections, memory), and healthy parts fail with it.",
+      "",
+      "**Bulkhead:** give each dependency or workload its own limited share, so one can only sink its own compartment."
+    ] },
+    { "type": "explanation", "text": [
+      "**What gets exhausted:** threads, database connections, HTTP connection pools, memory for queued requests, file handles.",
+      "",
+      "**Slow is worse than down.** A dead service fails fast. A slow one holds resources for the whole timeout.",
+      "",
+      "**Bulkheads at different levels:**",
+      "",
+      "- separate thread pools or semaphores per dependency (in code),",
+      "- separate connection pools for reports and for live traffic on the same database,",
+      "- separate deployments for heavy batch jobs and the user-facing API,",
+      "- separate cells or clusters for groups of customers.",
+      "",
+      "**Combine the defences:** timeouts limit how long one call holds a resource, bulkheads limit how many resources one dependency can take, circuit breakers stop calling a dependency that keeps failing, and load shedding refuses work beyond capacity."
+    ] },
+    { "type": "code", "title": "Resilience4j", "text": [
+      "BulkheadConfig xrayLimit = BulkheadConfig.custom()",
+      "    .maxConcurrentCalls(20)",
+      "    .maxWaitDuration(Duration.ZERO)          // refuse at once when full",
+      "    .build();",
+      "",
+      "Bulkhead xray = Bulkhead.of(\"xray\", xrayLimit);",
+      "",
+      "try {",
+      "    image = xray.executeSupplier(() -> archive.preview(patientId));",
+      "} catch (BulkheadFullException e) {",
+      "    image = Preview.unavailable();",
+      "}"
+    ] },
+    { "type": "term", "text": [
+      "**Cascading failure:** a failure that spreads from one component to others that depend on it or share resources with it.",
+      "",
+      "**Bulkhead:** isolation of resources so a failure stays in one compartment.",
+      "",
+      "**Load shedding:** refusing excess requests on purpose to protect the rest.",
+      "",
+      "**Resource exhaustion:** all units of a limited resource are in use."
+    ] },
+    { "type": "source", "text": [
+      "- Michael T. Nygard: Release It!, 2nd ed., Bulkheads and Cascading Failures.",
+      "- Google SRE book, chapter 22: Addressing Cascading Failures.",
+      "- Resilience4j documentation: Bulkhead."
+    ] }
+  ],
+  "quiz": {
+    "question": "Which situation is the most dangerous for a shared thread pool?",
+    "answers": [
+      "A dependency that is completely down and refuses connections",
+      "A dependency that answers very slowly",
+      "A dependency that returns 404 errors"
+    ],
+    "correct": 2,
+    "explanation": "Refused connections and 404s return quickly. A slow dependency holds each thread for the whole timeout, so the pool fills up."
+  }
+}

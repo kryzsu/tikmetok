@@ -1,0 +1,100 @@
+{
+  "title": "Leader election: only one pod sends the reminders",
+  "scene": {
+    "nodes": [
+      { "id": "p1", "name": "Booking pod 1", "icon": "server", "x": 16, "y": 12 },
+      { "id": "p2", "name": "Booking pod 2", "icon": "server", "x": 50, "y": 12 },
+      { "id": "p3", "name": "Booking pod 3", "icon": "server", "x": 84, "y": 12 },
+      { "id": "lease", "name": "Lease", "icon": "file", "x": 50, "y": 44, "value": "holder: –" },
+      { "id": "sms", "name": "SMS provider", "icon": "phone", "x": 50, "y": 76 }
+    ],
+    "links": [["p1", "lease"], ["p2", "lease"], ["p3", "lease"], ["lease", "sms"]],
+    "steps": [
+      { "seconds": 8, "caption": "Every evening at 18:00 a job sends reminder SMS for tomorrow's appointments. The booking service runs as 3 pods.",
+        "linkState": { "lease-sms": "hidden" } },
+      { "seconds": 8, "caption": "Each pod has the same scheduler, so all three send the reminders. Every patient gets 3 SMS.",
+        "state": { "sms": "down" }, "value": { "sms": "3 SMS per patient" } },
+      { "seconds": 8, "caption": "Leader election: the pods compete for a lease, a small record with a holder and an expiry time. Only one can take it.",
+        "messages": [{ "from": "p1", "to": "lease", "text": "take lease" }, { "from": "p2", "to": "lease", "text": "take lease" }, { "from": "p3", "to": "lease", "text": "take lease" }],
+        "state": { "sms": "ok" }, "value": { "sms": "" } },
+      { "seconds": 7, "caption": "Pod 2 wins. Only the leader runs the job; the others stand by.",
+        "state": { "p2": "highlight", "lease": "highlight" }, "value": { "lease": "holder: pod 2, 15 s", "p2": "leader" } },
+      { "seconds": 7, "caption": "The leader renews the lease every few seconds to show it's still alive.",
+        "messages": [{ "from": "p2", "to": "lease", "text": "renew" }],
+        "state": { "lease": "ok" } },
+      { "seconds": 8, "caption": "Pod 2 crashes. It stops renewing, and after 15 seconds the lease expires.",
+        "state": { "p2": "down" }, "value": { "p2": "crashed", "lease": "expired" } },
+      { "seconds": 7, "caption": "Pod 3 takes over the lease and becomes the new leader.",
+        "messages": [{ "from": "p3", "to": "lease", "text": "take lease" }],
+        "state": { "p3": "highlight" }, "value": { "p3": "leader", "lease": "holder: pod 3" } },
+      { "seconds": 9, "caption": "Danger: pod 2 wasn't dead, only frozen for 20 s by garbage collection. It wakes up still believing it's the leader. Now two leaders send SMS.",
+        "state": { "p2": "warn" }, "value": { "p2": "\"I'm leader!\"" } },
+      { "seconds": 9, "caption": "Fix: a fencing token. Each new lease gets a higher number (pod 3 has 8). The SMS step accepts only the highest number seen, so the old leader's call with 7 is rejected.",
+        "messages": [{ "from": "p2", "to": "sms", "text": "send (token 7)", "lost": true }, { "from": "p3", "to": "sms", "text": "send (token 8)" }],
+        "state": { "p2": "ok", "p3": "ok" }, "value": { "p2": "follower", "sms": "only token ≥ 8" }, "linkState": { "lease-sms": "" } }
+    ]
+  },
+  "cards": [
+    { "type": "summary", "text": [
+      "**Leader election** picks one instance to do work that must happen once: scheduled jobs, a single consumer, a coordinator.",
+      "",
+      "Usually done with a **lease** that the leader renews; when it expires, another instance takes over.",
+      "",
+      "A paused old leader can still act, so protect important actions with **fencing tokens**."
+    ] },
+    { "type": "explanation", "text": [
+      "**Where the lease lives:** in a strongly consistent store. On OpenShift, a Kubernetes `Lease` object (stored in etcd) is the usual choice; operators and controllers use it. Alternatives: a database row with `SELECT … FOR UPDATE`, ZooKeeper, etcd directly.",
+      "",
+      "**Timing settings:** lease duration (e.g. 15 s), renew deadline (10 s), retry period (2 s). Shorter means faster failover but more false failovers during GC pauses or network hiccups.",
+      "",
+      "**Why fencing is needed:** a process can pause at any moment (GC, VM migration, slow disk) and continue later without knowing time passed. Checking \"am I still leader?\" and then acting is never atomic.",
+      "",
+      "**Fencing token:** a number that increases with every new lease. Every resource the leader writes to rejects tokens lower than the highest it has seen.",
+      "",
+      "**Alternatives to election:**",
+      "",
+      "- Use a Kubernetes CronJob: one pod per run, outside the Deployment.",
+      "- Use a job library with a database lock (ShedLock, Quartz cluster mode).",
+      "- Make the job idempotent, so a duplicate run does no harm. Do this anyway."
+    ] },
+    { "type": "code", "title": "Java", "text": [
+      "// simple: ShedLock, a lock row in the shared database",
+      "@Scheduled(cron = \"0 0 18 * * *\")",
+      "@SchedulerLock(name = \"reminders\", lockAtMostFor = \"10m\")",
+      "public void sendReminders() { ... }",
+      "",
+      "// or a separate CronJob instead of the Deployment",
+      "apiVersion: batch/v1",
+      "kind: CronJob",
+      "metadata: { name: reminders }",
+      "spec:",
+      "  schedule: \"0 18 * * *\"",
+      "  concurrencyPolicy: Forbid       # never two runs at once",
+      "  jobTemplate: { ... }"
+    ] },
+    { "type": "term", "text": [
+      "**Leader election:** choosing one node among many to perform a role.",
+      "",
+      "**Lease:** a time-limited right, kept alive by renewal.",
+      "",
+      "**Fencing token:** an increasing number that lets resources reject requests from an outdated leader.",
+      "",
+      "**Split brain:** two nodes act as leader at the same time."
+    ] },
+    { "type": "source", "text": [
+      "- Kubernetes documentation: Leases; client-go leaderelection package.",
+      "- Martin Kleppmann: How to do distributed locking (fencing tokens).",
+      "- ShedLock project documentation."
+    ] }
+  ],
+  "quiz": {
+    "question": "Why can an old leader still act after its lease has expired?",
+    "answers": [
+      "Because leases never really expire",
+      "Because it was paused and doesn't know that time has passed",
+      "Because the new leader shares the lease with it"
+    ],
+    "correct": 2,
+    "explanation": "A GC pause or frozen VM stops the process without warning. When it resumes, it continues as if no time passed. Fencing tokens stop its late actions."
+  }
+}

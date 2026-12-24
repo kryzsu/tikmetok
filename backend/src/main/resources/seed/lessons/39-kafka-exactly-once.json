@@ -1,0 +1,95 @@
+{
+  "title": "Kafka exactly-once: what it really means",
+  "scene": {
+    "nodes": [
+      { "id": "in", "name": "Topic bookings", "icon": "queue", "x": 14, "y": 40 },
+      { "id": "proc", "name": "Billing", "icon": "server", "x": 50, "y": 40 },
+      { "id": "out", "name": "Topic invoices", "icon": "queue", "x": 86, "y": 14, "value": "" },
+      { "id": "offsets", "name": "Offsets", "icon": "file", "x": 86, "y": 70, "value": "bookings: 41" }
+    ],
+    "links": [["in", "proc"], ["proc", "out"], ["proc", "offsets"]],
+    "steps": [
+      { "seconds": 8, "caption": "Billing reads a booking, writes an invoice event, and commits its offset. Three steps, and a crash can happen between any two.",
+        "messages": [{ "from": "in", "to": "proc", "text": "booking #42" }] },
+      { "seconds": 7, "caption": "It writes invoice #42 to the output topic.",
+        "messages": [{ "from": "proc", "to": "out", "text": "invoice #42" }],
+        "value": { "out": "invoice #42" } },
+      { "seconds": 8, "caption": "It crashes before committing offset 42. After restart it reads booking #42 again and writes a second invoice. At-least-once.",
+        "messages": [{ "from": "in", "to": "proc", "text": "booking #42 again" }],
+        "state": { "out": "warn" }, "value": { "out": "invoice #42 ×2" } },
+      { "seconds": 8, "caption": "Exactly-once in Kafka: the invoice and the offset commit are written in one Kafka transaction. Either both become visible, or neither.",
+        "messages": [{ "from": "proc", "to": "out", "text": "invoice (tx)" }, { "from": "proc", "to": "offsets", "text": "offset 43 (tx)" }],
+        "state": { "out": "ok", "proc": "highlight" }, "value": { "out": "invoice #43 (pending)", "offsets": "43 (pending)" } },
+      { "seconds": 8, "caption": "A crash before the commit aborts the transaction. Consumers with read_committed never see the half-written invoice.",
+        "state": { "proc": "down" }, "value": { "out": "#43 aborted", "offsets": "bookings: 42" } },
+      { "seconds": 8, "caption": "After restart, Billing reads #43 again and writes it again, this time committed. Downstream sees exactly one invoice #43.",
+        "messages": [{ "from": "in", "to": "proc", "text": "booking #43" }, { "from": "proc", "to": "out", "text": "invoice (tx)" }],
+        "state": { "proc": "ok" }, "value": { "out": "invoice #43 ✓", "offsets": "bookings: 43" } },
+      { "seconds": 9, "caption": "The limit: this only covers Kafka in, Kafka out. If Billing also sends an email or calls a payment API, that side effect can still happen twice.",
+        "state": { "proc": "warn" }, "value": { "proc": "+ email? not covered" } },
+      { "seconds": 8, "caption": "For effects outside Kafka you still need idempotency: an idempotency key for the payment API, or processed IDs stored with your database changes.",
+        "state": { "proc": "ok" }, "value": { "proc": "" } }
+    ]
+  },
+  "cards": [
+    { "type": "summary", "text": [
+      "Kafka's **exactly-once semantics (EOS)** = **idempotent producer** + **transactions** + consumers with **read_committed**.",
+      "",
+      "It makes **read → process → write back to Kafka** happen exactly once in effect. It does **not** cover side effects outside Kafka (databases, emails, HTTP calls)."
+    ] },
+    { "type": "explanation", "text": [
+      "**Idempotent producer** (`enable.idempotence=true`, the default since Kafka 3.0): the broker discards duplicates caused by producer retries, using a producer ID and sequence numbers per partition.",
+      "",
+      "**Transactions:** a producer with a `transactional.id` can write to several partitions and commit consumer offsets atomically (`sendOffsetsToTransaction`). On abort, the written records are marked aborted.",
+      "",
+      "**read_committed:** consumers skip aborted records and don't read past an open transaction.",
+      "",
+      "**Kafka Streams** turns it on with one setting: `processing.guarantee=exactly_once_v2`.",
+      "",
+      "**What it costs:** some latency (records are visible only after commit) and throughput; transactions should be short.",
+      "",
+      "**Writing to a database instead of Kafka?** Store the result and the consumed offset (or event ID) in the same database transaction. On restart, continue from the stored offset. That is exactly-once in effect, without Kafka transactions."
+    ] },
+    { "type": "code", "title": "Java", "text": [
+      "props.put(\"transactional.id\", \"billing-1\");    // stable per instance",
+      "producer.initTransactions();",
+      "",
+      "while (true) {",
+      "    var records = consumer.poll(Duration.ofMillis(500));",
+      "    producer.beginTransaction();",
+      "    for (var r : records)",
+      "        producer.send(new ProducerRecord<>(\"invoices\", r.key(), invoiceFor(r)));",
+      "    producer.sendOffsetsToTransaction(nextOffsets(records),",
+      "        consumer.groupMetadata());",
+      "    producer.commitTransaction();          // invoices + offsets together",
+      "}",
+      "",
+      "// downstream consumers",
+      "props.put(\"isolation.level\", \"read_committed\");"
+    ] },
+    { "type": "term", "text": [
+      "**Exactly-once semantics:** each input affects the output exactly once, even with retries and crashes.",
+      "",
+      "**Idempotent producer:** a producer whose retries don't create duplicates in the log.",
+      "",
+      "**Kafka transaction:** an atomic group of writes and offset commits.",
+      "",
+      "**read_committed:** an isolation level where consumers see only committed transactional records."
+    ] },
+    { "type": "source", "text": [
+      "- Apache Kafka documentation: Message Delivery Semantics; Using Transactions.",
+      "- Confluent blog: Exactly-Once Semantics Are Possible: Here's How Kafka Does It.",
+      "- KIP-447: Producer scalability for exactly once semantics."
+    ] }
+  ],
+  "quiz": {
+    "question": "Billing uses Kafka transactions and also sends an email for each invoice. A crash happens before the commit. What about the email?",
+    "answers": [
+      "It is rolled back together with the transaction",
+      "Kafka prevents it from being sent until the commit",
+      "It may be sent again after restart, because it is outside Kafka"
+    ],
+    "correct": 3,
+    "explanation": "Kafka can abort its own records, but it can't unsend an email. Side effects outside Kafka need their own idempotency."
+  }
+}

@@ -1,0 +1,102 @@
+{
+  "title": "Requests and limits: CPU, memory and OOMKilled",
+  "scene": {
+    "nodes": [
+      { "id": "sched", "name": "Scheduler", "icon": "server", "x": 50, "y": 10 },
+      { "id": "n1", "name": "Node 1", "icon": "server", "x": 20, "y": 44, "value": "4 CPU · 16 GiB" },
+      { "id": "n2", "name": "Node 2", "icon": "server", "x": 80, "y": 44, "value": "4 CPU · 16 GiB" },
+      { "id": "pod", "name": "Booking pod", "icon": "container", "x": 20, "y": 76, "state": "hidden" },
+      { "id": "report", "name": "Report pod", "icon": "container", "x": 80, "y": 76, "state": "hidden" }
+    ],
+    "links": [["sched", "n1"], ["sched", "n2"], ["n1", "pod"], ["n2", "report"]],
+    "steps": [
+      { "seconds": 8, "caption": "Each container declares requests: what it needs (0.5 CPU, 1 GiB). The scheduler places the pod on a node with that much unreserved room.",
+        "messages": [{ "from": "sched", "to": "n1", "text": "0.5 CPU, 1 GiB" }],
+        "state": { "pod": "ok" }, "value": { "pod": "req 0.5 CPU · 1 GiB", "n1": "reserved 0.5 · 1 GiB" } },
+      { "seconds": 8, "caption": "Limits are the ceiling: at most 1 CPU and 1 GiB. Requests are about placement, limits about enforcement.",
+        "value": { "pod": "limit 1 CPU · 1 GiB" } },
+      { "seconds": 8, "caption": "Monday morning rush: booking wants more than 1 CPU. CPU is compressible: the container is throttled. It gets slower, but keeps running.",
+        "state": { "pod": "warn" }, "value": { "pod": "CPU throttled" } },
+      { "seconds": 8, "caption": "Memory is not compressible. The booking cache grows past 1 GiB, and the kernel kills the container: OOMKilled. It restarts, and the cache is gone.",
+        "state": { "pod": "down" }, "value": { "pod": "OOMKilled (exit 137)" } },
+      { "seconds": 8, "caption": "Java tip: the JVM sizes its heap from the container limit (for example 75% with MaxRAMPercentage), leaving room for threads and metaspace.",
+        "state": { "pod": "ok" }, "value": { "pod": "heap 75% of 1.5 GiB" } },
+      { "seconds": 8, "caption": "A report job is created with no requests at all. The scheduler thinks it needs nothing and squeezes it onto a busy node.",
+        "messages": [{ "from": "sched", "to": "n2", "text": "report pod" }],
+        "state": { "report": "warn" }, "value": { "report": "no requests" } },
+      { "seconds": 8, "caption": "It eats 12 GiB, and the node runs short of memory. The kubelet evicts pods, starting with those that use far more than they requested.",
+        "state": { "n2": "down", "report": "down" }, "value": { "n2": "memory pressure", "report": "evicted" } },
+      { "seconds": 8, "caption": "Rule: always set requests close to real usage, and a memory limit. Measure usage first, then set the values.",
+        "state": { "n2": "ok", "report": "ok" }, "value": { "n2": "4 CPU · 16 GiB", "report": "req 2 GiB · limit 4 GiB" } }
+    ]
+  },
+  "cards": [
+    { "type": "summary", "text": [
+      "- **Request:** what a container is guaranteed; used by the scheduler to place pods.",
+      "- **Limit:** the maximum it may use.",
+      "- Over the **CPU** limit → throttled (slower).",
+      "- Over the **memory** limit → **OOMKilled** (restarted)."
+    ] },
+    { "type": "explanation", "text": [
+      "**Quality of Service classes:**",
+      "",
+      "- **Guaranteed:** requests = limits for CPU and memory. Evicted last.",
+      "- **Burstable:** requests lower than limits. The usual choice.",
+      "- **BestEffort:** nothing set. Evicted first under pressure.",
+      "",
+      "**Choosing values:** watch real usage (`oc adm top pods`, monitoring dashboards) over a busy week. Memory request ≈ normal usage; memory limit with some headroom. Many teams set a CPU request but no CPU limit, to avoid needless throttling.",
+      "",
+      "**JVM in containers:** modern JVMs read the container limit. Use `-XX:MaxRAMPercentage=75` instead of a fixed `-Xmx`, so the heap follows the limit.",
+      "",
+      "**Diagnosing:** `oc describe pod` shows `Last State: Terminated, Reason: OOMKilled, Exit Code: 137`. CPU throttling shows up in metrics (container_cpu_cfs_throttled).",
+      "",
+      "**Quotas:** a project's ResourceQuota caps the total; a LimitRange sets defaults for containers that declare nothing.",
+      "",
+      "**Autoscaling** works from requests: the HPA's \"70% CPU\" means 70% of the request."
+    ] },
+    { "type": "code", "title": "YAML", "text": [
+      "containers:",
+      "- name: booking",
+      "  image: quay.io/myteam/booking:1.6",
+      "  resources:",
+      "    requests:",
+      "      cpu: 500m           # 0.5 CPU, used for scheduling",
+      "      memory: 1Gi",
+      "    limits:",
+      "      memory: 1536Mi      # exceed it: OOMKilled",
+      "      # no CPU limit: may use idle CPU on the node",
+      "  env:",
+      "  - name: JAVA_TOOL_OPTIONS",
+      "    value: \"-XX:MaxRAMPercentage=75\"",
+      "",
+      "oc adm top pods                         # current usage",
+      "oc describe pod booking-7d9f…           # Reason: OOMKilled"
+    ] },
+    { "type": "term", "text": [
+      "**Request:** the amount of CPU or memory reserved for a container.",
+      "",
+      "**Limit:** the maximum a container may use.",
+      "",
+      "**Throttling:** CPU time is withheld when a container reaches its CPU limit.",
+      "",
+      "**OOMKilled:** the container was killed for exceeding its memory limit (exit code 137).",
+      "",
+      "**Eviction:** the kubelet removes pods from a node that runs short of resources."
+    ] },
+    { "type": "source", "text": [
+      "- Kubernetes documentation: Resource Management for Pods and Containers; Pod Quality of Service Classes; Node-pressure Eviction.",
+      "- Red Hat OpenShift documentation: Quotas and limit ranges.",
+      "- Red Hat Developer: Java in containers (container awareness of the JVM)."
+    ] }
+  ],
+  "quiz": {
+    "question": "A container keeps restarting with Reason: OOMKilled. What does that mean?",
+    "answers": [
+      "It used more CPU than its limit",
+      "Its liveness probe failed",
+      "It used more memory than its limit"
+    ],
+    "correct": 3,
+    "explanation": "Exceeding the CPU limit only throttles. Exceeding the memory limit makes the kernel kill the process, shown as OOMKilled with exit code 137."
+  }
+}

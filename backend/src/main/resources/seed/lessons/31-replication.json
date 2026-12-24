@@ -1,0 +1,81 @@
+{
+  "title": "Replication: one leader, several copies",
+  "scene": {
+    "nodes": [
+      { "id": "app", "name": "Booking", "icon": "server", "x": 50, "y": 10 },
+      { "id": "leader", "name": "Leader", "icon": "database", "x": 50, "y": 44, "value": "Tue 10:00 free" },
+      { "id": "f1", "name": "Follower 1", "icon": "database", "x": 16, "y": 74, "value": "Tue 10:00 free" },
+      { "id": "f2", "name": "Follower 2", "icon": "database", "x": 84, "y": 74, "value": "Tue 10:00 free" }
+    ],
+    "links": [["app", "leader"], ["leader", "f1"], ["leader", "f2"], ["app", "f1"], ["app", "f2"]],
+    "steps": [
+      { "seconds": 7, "caption": "The booking database is copied to three machines. One is the leader: every write goes there. The others are followers." },
+      { "seconds": 7, "caption": "A patient books Tuesday 10:00. The write goes to the leader.",
+        "messages": [{ "from": "app", "to": "leader", "text": "book Tue 10:00" }],
+        "state": { "leader": "highlight" }, "value": { "leader": "Tue 10:00 booked" } },
+      { "seconds": 7, "caption": "The leader sends each change to the followers through its replication log. They apply the changes in the same order.",
+        "messages": [{ "from": "leader", "to": "f1", "text": "log #812" }, { "from": "leader", "to": "f2", "text": "log #812" }],
+        "state": { "leader": "ok" }, "value": { "f1": "Tue 10:00 booked", "f2": "Tue 10:00 booked" } },
+      { "seconds": 8, "caption": "Reads can go to the followers. Three machines share the read load, which suits an app where people look at the calendar far more often than they book.",
+        "messages": [{ "from": "app", "to": "f1", "text": "calendar?" }, { "from": "app", "to": "f2", "text": "calendar?" }] },
+      { "seconds": 8, "caption": "Replication is usually asynchronous: the leader confirms the write before the followers have it. Follower 2 is behind by half a second.",
+        "messages": [{ "from": "app", "to": "leader", "text": "book Wed 9:00" }, { "from": "leader", "to": "f1", "text": "log #813" }],
+        "state": { "f2": "warn" }, "value": { "leader": "Wed 9:00 booked", "f1": "Wed 9:00 booked", "f2": "lag 0.5 s" } },
+      { "seconds": 8, "caption": "A read from Follower 2 now shows Wednesday 9:00 as free. That's a stale read, the price of fast asynchronous copies.",
+        "messages": [{ "from": "app", "to": "f2", "text": "Wed 9:00 free?" }, { "from": "f2", "to": "app", "text": "yes (stale)" }] },
+      { "seconds": 8, "caption": "The leader crashes. A follower is promoted to new leader, and the app sends writes there.",
+        "state": { "leader": "down", "f2": "ok", "f1": "highlight" }, "value": { "leader": "crashed", "f1": "new leader", "f2": "Wed 9:00 booked" }, "linkState": { "app-leader": "broken" } },
+      { "seconds": 9, "caption": "Risk: writes the old leader confirmed but never sent are lost in the failover. Synchronous replication to at least one follower prevents this, at the cost of slower writes.",
+        "messages": [{ "from": "app", "to": "f1", "text": "book Thu 8:00" }],
+        "state": { "f1": "ok" } }
+    ]
+  },
+  "cards": [
+    { "type": "summary", "text": [
+      "**Replication** keeps copies of the same data on several machines: for **availability** (a copy survives a crash) and **read scaling**.",
+      "",
+      "**Leader-follower:** writes go to one leader; followers apply its log and serve reads.",
+      "",
+      "**Asynchronous** copies are fast but can be behind (stale reads) and can lose recent writes on failover."
+    ] },
+    { "type": "explanation", "text": [
+      "**Synchronous vs. asynchronous:**",
+      "",
+      "- **Synchronous:** the leader waits until a follower has the change before confirming. No data loss on failover; writes are slower, and they stop if that follower is down.",
+      "- **Asynchronous:** the leader confirms at once. Fast, but followers lag (replication lag), and a failover can lose the newest writes.",
+      "- **Semi-synchronous:** one follower synchronous, the rest asynchronous. A common compromise (PostgreSQL `synchronous_standby_names`, MySQL semi-sync).",
+      "",
+      "**Failover problems:**",
+      "",
+      "- **Split brain:** the old leader comes back and still accepts writes, so two leaders disagree. Fencing stops the old one.",
+      "- **Detecting death:** a slow leader looks like a dead one. A timeout too short causes needless failovers.",
+      "",
+      "**Other models:** multi-leader (each region writes locally, conflicts must be resolved) and leaderless (Cassandra, DynamoDB style, with read and write quorums)."
+    ] },
+    { "type": "term", "text": [
+      "**Leader (primary):** the replica that accepts writes.",
+      "",
+      "**Follower (replica, standby):** a copy that applies the leader's changes and may serve reads.",
+      "",
+      "**Replication lag:** how far a follower is behind the leader.",
+      "",
+      "**Failover:** promoting a follower to leader when the leader fails.",
+      "",
+      "**Split brain:** two nodes both believe they are the leader."
+    ] },
+    { "type": "source", "text": [
+      "- Martin Kleppmann: Designing Data-Intensive Applications (O'Reilly, 2017), chapter 5: Replication.",
+      "- PostgreSQL documentation: High Availability, Load Balancing, and Replication."
+    ] }
+  ],
+  "quiz": {
+    "question": "With asynchronous replication, what can happen when the leader crashes and a follower takes over?",
+    "answers": [
+      "Nothing is lost, because followers always have every write",
+      "Writes confirmed shortly before the crash may be lost",
+      "The database refuses all reads until the old leader returns"
+    ],
+    "correct": 2,
+    "explanation": "The leader confirmed those writes before sending them on. If it dies first, the new leader never had them."
+  }
+}

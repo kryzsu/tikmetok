@@ -1,0 +1,99 @@
+{
+  "title": "Circuit breaker: stop calling a broken service",
+  "scene": {
+    "nodes": [
+      { "id": "phone", "name": "Patient", "icon": "phone", "x": 12, "y": 40 },
+      { "id": "booking", "name": "Booking", "icon": "server", "x": 38, "y": 40 },
+      { "id": "breaker", "name": "Circuit breaker", "icon": "balancer", "x": 64, "y": 40, "value": "closed" },
+      { "id": "sms", "name": "SMS", "icon": "server", "x": 90, "y": 40 }
+    ],
+    "links": [["phone", "booking"], ["booking", "breaker"], ["breaker", "sms"]],
+    "steps": [
+      { "seconds": 7, "caption": "Booking sends reminder SMS through a circuit breaker. Closed means: calls pass through, and the breaker counts failures.",
+        "messages": [{ "from": "breaker", "to": "sms", "text": "send SMS" }, { "from": "sms", "to": "breaker", "text": "ok" }] },
+      { "seconds": 8, "caption": "The SMS provider goes down. Each call now waits 2 seconds for its timeout. The failures add up.",
+        "messages": [{ "from": "breaker", "to": "sms", "text": "send SMS", "lost": true }],
+        "state": { "sms": "down", "breaker": "warn" }, "value": { "breaker": "closed, 30% fail" } },
+      { "seconds": 8, "caption": "Over 50% of the last 20 calls failed. The breaker opens: calls are refused at once, without waiting.",
+        "state": { "breaker": "down" }, "value": { "breaker": "OPEN" }, "linkState": { "breaker-sms": "broken" } },
+      { "seconds": 8, "caption": "Failing fast: Booking gets an immediate error and uses a fallback. It saves the SMS for later and confirms the booking to the patient.",
+        "messages": [{ "from": "booking", "to": "breaker", "text": "send SMS" }, { "from": "breaker", "to": "booking", "text": "refused (0 ms)" }, { "from": "booking", "to": "phone", "text": "booked ✓" }],
+        "value": { "booking": "SMS queued" } },
+      { "seconds": 7, "caption": "The provider gets a break too: no traffic hits it while it recovers.",
+        "state": { "sms": "warn" }, "value": { "sms": "recovering" } },
+      { "seconds": 8, "caption": "After 30 seconds the breaker goes half-open: it lets a few test calls through.",
+        "messages": [{ "from": "breaker", "to": "sms", "text": "test call" }, { "from": "sms", "to": "breaker", "text": "ok" }],
+        "state": { "breaker": "warn", "sms": "ok" }, "value": { "breaker": "half-open", "sms": "" }, "linkState": { "breaker-sms": "" } },
+      { "seconds": 7, "caption": "The test calls succeed, so the breaker closes and normal traffic flows again. Booking sends the saved reminders.",
+        "messages": [{ "from": "breaker", "to": "sms", "text": "saved SMS ×14" }],
+        "state": { "breaker": "ok" }, "value": { "breaker": "closed", "booking": "" } },
+      { "seconds": 8, "caption": "If a test call had failed, the breaker would open again for another 30 seconds." }
+    ]
+  },
+  "cards": [
+    { "type": "summary", "text": [
+      "A circuit breaker sits in front of a remote call and has three states:",
+      "",
+      "- **Closed:** calls pass; failures are counted.",
+      "- **Open:** calls fail immediately, without touching the remote service.",
+      "- **Half-open:** a few test calls decide whether to close again or stay open."
+    ] },
+    { "type": "explanation", "text": [
+      "**Why not just timeouts?** A timeout still costs the full wait for every call, holding a thread for 2 s each time. With an open breaker, the call fails in microseconds, and the struggling service gets no load while it recovers.",
+      "",
+      "**Fallbacks:** decide what to do when the call is refused:",
+      "",
+      "- queue the work for later (SMS, emails),",
+      "- show cached or default data (yesterday's prices),",
+      "- degrade the feature (\"recommendations unavailable\"),",
+      "- or return a clear error quickly.",
+      "",
+      "**Settings to tune:** failure rate threshold (e.g. 50%), minimum number of calls before judging (e.g. 20), how long to stay open (e.g. 30 s), number of test calls in half-open state. Slow calls can count as failures too.",
+      "",
+      "**One breaker per dependency.** A broken SMS provider must not block calls to Payments.",
+      "",
+      "**Watch it:** export the breaker state as a metric and alert when a breaker stays open."
+    ] },
+    { "type": "code", "title": "Resilience4j", "text": [
+      "CircuitBreakerConfig config = CircuitBreakerConfig.custom()",
+      "    .slidingWindowSize(20)",
+      "    .minimumNumberOfCalls(20)",
+      "    .failureRateThreshold(50)                 // %",
+      "    .slowCallDurationThreshold(Duration.ofSeconds(2))",
+      "    .waitDurationInOpenState(Duration.ofSeconds(30))",
+      "    .permittedNumberOfCallsInHalfOpenState(3)",
+      "    .build();",
+      "",
+      "CircuitBreaker cb = CircuitBreaker.of(\"sms\", config);",
+      "try {",
+      "    cb.executeRunnable(() -> sms.send(reminder));",
+      "} catch (CallNotPermittedException e) {",
+      "    outbox.saveForLater(reminder);           // fallback",
+      "}"
+    ] },
+    { "type": "term", "text": [
+      "**Circuit breaker:** a wrapper that stops calls to a failing dependency for a while.",
+      "",
+      "**Fail fast:** return an error immediately instead of waiting for a call that will fail anyway.",
+      "",
+      "**Fallback:** the alternative behaviour when a call is refused or fails.",
+      "",
+      "**Graceful degradation:** the system keeps its core function while extra features are switched off."
+    ] },
+    { "type": "source", "text": [
+      "- Michael T. Nygard: Release It!, 2nd ed., Circuit Breaker pattern.",
+      "- Martin Fowler: CircuitBreaker.",
+      "- Resilience4j documentation: CircuitBreaker."
+    ] }
+  ],
+  "quiz": {
+    "question": "The breaker is half-open and its test call fails. What happens next?",
+    "answers": [
+      "It closes and lets all calls through",
+      "It opens again and refuses calls for another waiting period",
+      "It retries the test call until it succeeds"
+    ],
+    "correct": 2,
+    "explanation": "Half-open is a trial. A failed test shows the service is still broken, so the breaker opens again and protects both sides for another period."
+  }
+}

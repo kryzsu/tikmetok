@@ -1,0 +1,106 @@
+{
+  "title": "Who is calling? Authentication between services",
+  "scene": {
+    "nodes": [
+      { "id": "phone", "name": "Patient app", "icon": "phone", "x": 12, "y": 12 },
+      { "id": "booking", "name": "Booking", "icon": "server", "x": 46, "y": 12 },
+      { "id": "records", "name": "Patient records", "icon": "database", "x": 84, "y": 42 },
+      { "id": "blog", "name": "Clinic blog", "icon": "server", "x": 46, "y": 72 },
+      { "id": "idp", "name": "Keycloak", "icon": "card", "x": 12, "y": 72 }
+    ],
+    "links": [["phone", "booking"], ["booking", "records"], ["blog", "records"], ["idp", "booking"], ["idp", "phone"]],
+    "steps": [
+      { "seconds": 8, "caption": "Patient records holds medical history. It trusts every call from inside the cluster: \"if you can reach me, you're one of us.\"",
+        "messages": [{ "from": "booking", "to": "records", "text": "GET patient 17" }] },
+      { "seconds": 8, "caption": "The hacked blog from the network policy lesson calls it too, and gets the data. Network location is not identity.",
+        "messages": [{ "from": "blog", "to": "records", "text": "GET patient 17" }],
+        "state": { "blog": "down", "records": "down" }, "value": { "records": "leaked!" } },
+      { "seconds": 8, "caption": "Step 1, user tokens: the patient logs in at Keycloak and gets a signed access token (JWT) that says who they are.",
+        "messages": [{ "from": "idp", "to": "phone", "text": "access token" }],
+        "state": { "blog": "ok", "records": "ok" }, "value": { "records": "", "phone": "sub=patient-17" } },
+      { "seconds": 8, "caption": "Booking passes the token on. Records checks the signature and the claims: patient 17 may read only patient 17.",
+        "messages": [{ "from": "phone", "to": "booking", "text": "Bearer eyJ…" }, { "from": "booking", "to": "records", "text": "Bearer eyJ…" }],
+        "value": { "records": "checks sub, aud" } },
+      { "seconds": 8, "caption": "Night job with no user: Booking gets its own token with the client credentials grant. Records sees \"service booking, scope records.read\".",
+        "messages": [{ "from": "idp", "to": "booking", "text": "service token" }],
+        "value": { "booking": "client: booking" } },
+      { "seconds": 9, "caption": "Step 2, mutual TLS: both sides show certificates. Records knows the caller is really the booking workload, and all traffic is encrypted.",
+        "messages": [{ "from": "booking", "to": "records", "text": "mTLS: booking" }],
+        "state": { "records": "highlight" }, "value": { "records": "peer = booking ✓" } },
+      { "seconds": 8, "caption": "The blog has neither a valid token nor a booking certificate. Rejected, even though the network let it through.",
+        "messages": [{ "from": "blog", "to": "records", "text": "GET patient 17" }, { "from": "records", "to": "blog", "text": "401" }],
+        "state": { "records": "ok" }, "value": { "records": "blog: 401" } },
+      { "seconds": 8, "caption": "Zero trust: every call proves who it is and is checked for what it may do, wherever it comes from." }
+    ]
+  },
+  "cards": [
+    { "type": "summary", "text": [
+      "Being inside the network proves nothing. Each service should check:",
+      "",
+      "- **Who is the user?** A signed access token (OAuth 2.0 / OpenID Connect JWT).",
+      "- **Which service is calling?** Client credentials tokens or mutual TLS identities.",
+      "- **What may they do?** Scopes, roles, and checks on the data itself."
+    ] },
+    { "type": "explanation", "text": [
+      "**Validating a JWT:** check the signature with the issuer's public keys (JWKS), the issuer (`iss`), the audience (`aud`, it must be meant for this service), and the expiry (`exp`). Never accept unsigned tokens.",
+      "",
+      "**Token forwarding vs. token exchange:** passing the user's token on is simple, but every downstream service then accepts a token meant for the first one. Token exchange (RFC 8693) gives a new, narrower token for the next hop.",
+      "",
+      "**Service-to-service without a user:** OAuth client credentials. The service authenticates with its own secret or certificate and gets a short-lived token.",
+      "",
+      "**Mutual TLS:** both sides present certificates. A service mesh (OpenShift Service Mesh, Istio) issues and rotates certificates per workload automatically and can enforce \"only booking may call records\".",
+      "",
+      "**Authorization belongs to the service that owns the data.** Booking checking permissions is not enough if Records can be called directly.",
+      "",
+      "**Short lifetimes:** access tokens of minutes, rotated certificates. A leaked credential is then useful only briefly."
+    ] },
+    { "type": "code", "title": "Spring Security", "text": [
+      "# application.yml of the records service",
+      "spring.security.oauth2.resourceserver.jwt:",
+      "  issuer-uri: https://keycloak.clinic.hu/realms/clinic",
+      "  audiences: records",
+      "",
+      "@Bean",
+      "SecurityFilterChain api(HttpSecurity http) throws Exception {",
+      "  return http",
+      "    .authorizeHttpRequests(a -> a",
+      "      .requestMatchers(\"/patients/**\").hasAuthority(\"SCOPE_records.read\")",
+      "      .anyRequest().denyAll())",
+      "    .oauth2ResourceServer(o -> o.jwt(Customizer.withDefaults()))",
+      "    .build();",
+      "}",
+      "",
+      "// and on the data: a patient sees only their own record",
+      "if (!jwt.getSubject().equals(patient.ownerId())) throw new AccessDeniedException(\"\");"
+    ] },
+    { "type": "term", "text": [
+      "**Authentication:** proving who someone or something is.",
+      "",
+      "**Authorization:** deciding what an authenticated caller may do.",
+      "",
+      "**JWT:** JSON Web Token, a signed token with claims such as subject, audience and expiry.",
+      "",
+      "**Client credentials grant:** OAuth flow where a service gets a token for itself.",
+      "",
+      "**Mutual TLS (mTLS):** TLS in which both client and server present certificates.",
+      "",
+      "**Zero trust:** never trust based on network location; verify every request."
+    ] },
+    { "type": "source", "text": [
+      "- RFC 6749: OAuth 2.0; RFC 7519: JSON Web Token; RFC 8693: Token Exchange.",
+      "- NIST SP 800-207: Zero Trust Architecture.",
+      "- Spring Security documentation: OAuth 2.0 Resource Server.",
+      "- Red Hat OpenShift Service Mesh documentation: Security, mutual TLS."
+    ] }
+  ],
+  "quiz": {
+    "question": "Records receives a valid, signed JWT whose audience is \"booking\". What should it do?",
+    "answers": [
+      "Accept it, because the signature is valid",
+      "Accept it if the request comes from inside the cluster",
+      "Reject it, because the token wasn't issued for records"
+    ],
+    "correct": 3,
+    "explanation": "The audience says which service the token is meant for. Accepting tokens for other services lets any service that receives a token reuse it everywhere."
+  }
+}

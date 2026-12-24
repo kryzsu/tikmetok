@@ -1,0 +1,92 @@
+{
+  "title": "Timeouts: how long should you wait?",
+  "scene": {
+    "nodes": [
+      { "id": "phone", "name": "Patient", "icon": "phone", "x": 14, "y": 40 },
+      { "id": "booking", "name": "Booking", "icon": "server", "x": 48, "y": 40, "value": "200 threads free" },
+      { "id": "pay", "name": "Payments", "icon": "card", "x": 84, "y": 40 }
+    ],
+    "links": [["phone", "booking"], ["booking", "pay"]],
+    "steps": [
+      { "seconds": 6, "caption": "Booking calls Payments for every appointment. Usually the answer comes in 80 milliseconds.",
+        "messages": [{ "from": "booking", "to": "pay", "text": "charge €40" }, { "from": "pay", "to": "booking", "text": "ok (80 ms)" }] },
+      { "seconds": 8, "caption": "Payments hangs: its database is locked. The request arrived, but no answer comes back. There is no error either, just silence.",
+        "messages": [{ "from": "booking", "to": "pay", "text": "charge €40" }],
+        "state": { "pay": "warn" }, "value": { "pay": "hanging" } },
+      { "seconds": 8, "caption": "Without a timeout, Booking's thread waits forever. Each new booking blocks one more thread.",
+        "messages": [{ "from": "phone", "to": "booking", "text": "book" }, { "from": "booking", "to": "pay", "text": "charge" }],
+        "state": { "booking": "warn" }, "value": { "booking": "120 threads waiting" } },
+      { "seconds": 8, "caption": "After a few minutes all threads are blocked. Booking can't even answer a page that has nothing to do with payments. One slow service has taken down another.",
+        "state": { "booking": "down", "phone": "down" }, "value": { "booking": "0 threads free", "phone": "no answer" } },
+      { "seconds": 8, "caption": "With a 2-second timeout, Booking gives up in time, frees the thread, and tells the patient: payment is not confirmed yet.",
+        "messages": [{ "from": "booking", "to": "phone", "text": "payment pending" }],
+        "state": { "booking": "ok", "phone": "warn" }, "value": { "booking": "190 threads free", "phone": "pending" } },
+      { "seconds": 9, "caption": "Careful: a timeout doesn't tell you what happened. Maybe Payments charged the card and only the answer was slow. Check the status, or retry with an idempotency key.",
+        "messages": [{ "from": "booking", "to": "pay", "text": "status K7?" }, { "from": "pay", "to": "booking", "text": "charged" }],
+        "state": { "pay": "ok", "phone": "ok" }, "value": { "pay": "", "phone": "booked" } },
+      { "seconds": 8, "caption": "How to choose the value: look at normal response times. If 99.9% answer within 400 ms, a 2 s timeout leaves room without waiting for nothing." }
+    ]
+  },
+  "cards": [
+    { "type": "summary", "text": [
+      "**Every network call needs a timeout.** Without one, a hanging service blocks the caller's threads until the caller dies too.",
+      "",
+      "After a timeout you **don't know** whether the work was done. Plan for it: status check or idempotent retry."
+    ] },
+    { "type": "explanation", "text": [
+      "**Two timeouts:**",
+      "",
+      "- **Connect timeout:** how long to wait for the connection (short, e.g. 1 s).",
+      "- **Read (response) timeout:** how long to wait for the answer after sending.",
+      "",
+      "**Defaults are dangerous.** Many HTTP clients wait forever or for minutes by default. Set the values explicitly.",
+      "",
+      "**Choosing the value:** measure latency percentiles (p99, p99.9). Pick a timeout a bit above the slowest normal answers. Too short: you cut off healthy but slow calls. Too long: threads pile up.",
+      "",
+      "**Deadlines across a chain:** if the patient's request may take 3 s in total, Booking can't give Payments 5 s. Pass the remaining time along (gRPC deadlines do this) and stop work when the caller has already given up.",
+      "",
+      "**Timeouts and retries together:** total time = timeout × number of attempts + waiting between them. Keep it under the caller's own timeout."
+    ] },
+    { "type": "code", "title": "Java", "text": [
+      "HttpClient client = HttpClient.newBuilder()",
+      "    .connectTimeout(Duration.ofSeconds(1))",
+      "    .build();",
+      "",
+      "HttpRequest req = HttpRequest.newBuilder(URI.create(\"http://payments/charge\"))",
+      "    .timeout(Duration.ofSeconds(2))       // whole response",
+      "    .header(\"Idempotency-Key\", \"K7\")",
+      "    .POST(BodyPublishers.ofString(body))",
+      "    .build();",
+      "",
+      "try {",
+      "    client.send(req, BodyHandlers.ofString());",
+      "} catch (HttpTimeoutException e) {",
+      "    // unknown outcome: mark as pending, check later",
+      "}"
+    ] },
+    { "type": "term", "text": [
+      "**Timeout:** the longest time a caller waits before giving up.",
+      "",
+      "**Latency percentile (p99):** 99% of requests are faster than this value.",
+      "",
+      "**Deadline:** an absolute point in time by which the whole request must finish, passed along a call chain.",
+      "",
+      "**Thread pool exhaustion:** all worker threads are busy waiting, so new requests can't be served."
+    ] },
+    { "type": "source", "text": [
+      "- Michael T. Nygard: Release It!, 2nd ed. (Pragmatic Bookshelf, 2018), Timeouts pattern.",
+      "- Amazon Builders' Library: Timeouts, retries, and backoff with jitter.",
+      "- gRPC documentation: Deadlines."
+    ] }
+  ],
+  "quiz": {
+    "question": "A call to Payments times out after 2 seconds. What do you know about the charge?",
+    "answers": [
+      "It failed, so it is safe to charge again",
+      "It succeeded, because the request was sent",
+      "Nothing: it may or may not have happened"
+    ],
+    "correct": 3,
+    "explanation": "The request may have been lost, processed slowly, or processed with the answer lost. Check the status or retry with an idempotency key."
+  }
+}

@@ -1,0 +1,82 @@
+{
+  "title": "Choreography or orchestration?",
+  "scene": {
+    "nodes": [
+      { "id": "booking", "name": "Booking", "icon": "server", "x": 14, "y": 42 },
+      { "id": "orch", "name": "Booking process", "icon": "file", "x": 48, "y": 12, "state": "hidden" },
+      { "id": "bus", "name": "Kafka", "icon": "queue", "x": 48, "y": 42 },
+      { "id": "pay", "name": "Payments", "icon": "card", "x": 86, "y": 12 },
+      { "id": "rooms", "name": "Rooms", "icon": "warehouse", "x": 86, "y": 42 },
+      { "id": "sms", "name": "SMS", "icon": "phone", "x": 86, "y": 72 }
+    ],
+    "links": [["booking", "bus"], ["bus", "pay"], ["bus", "rooms"], ["bus", "sms"], ["booking", "orch"], ["orch", "pay"], ["orch", "rooms"], ["orch", "sms"]],
+    "steps": [
+      { "seconds": 8, "caption": "A booking involves Payments, Rooms and SMS. Choreography: there is no conductor. Booking announces an event, and each service knows how to react.",
+        "messages": [{ "from": "booking", "to": "bus", "text": "BookingCreated" }],
+        "linkState": { "booking-orch": "hidden" } },
+      { "seconds": 7, "caption": "Payments charges and announces PaymentDone. Rooms reserves a room. SMS waits for both.",
+        "messages": [{ "from": "bus", "to": "pay", "text": "BookingCreated" }, { "from": "bus", "to": "rooms", "text": "BookingCreated" }] },
+      { "seconds": 7, "caption": "Services stay loosely coupled: Booking doesn't even know SMS exists. A new service can join by listening.",
+        "messages": [{ "from": "pay", "to": "bus", "text": "PaymentDone" }, { "from": "bus", "to": "sms", "text": "PaymentDone" }] },
+      { "seconds": 9, "caption": "But where is the process written down? Nowhere: it's spread over three services. \"Why didn't Mrs. Kovács get an SMS?\" means reading logs in all of them.",
+        "state": { "sms": "warn" }, "value": { "sms": "waiting… for what?" } },
+      { "seconds": 8, "caption": "Orchestration: one component, the booking process, owns the steps and tells each service what to do.",
+        "state": { "orch": "ok", "bus": "hidden", "sms": "ok" }, "value": { "sms": "", "orch": "step 1 of 3" }, "linkState": { "booking-orch": "" } },
+      { "seconds": 7, "caption": "It sends a command to Payments and waits for the reply, then to Rooms.",
+        "messages": [{ "from": "orch", "to": "pay", "text": "charge €40" }, { "from": "pay", "to": "orch", "text": "done" }],
+        "value": { "orch": "step 2 of 3" } },
+      { "seconds": 8, "caption": "Rooms says no free room. The process knows the next step: tell Payments to refund. The compensation logic is in one place.",
+        "messages": [{ "from": "orch", "to": "rooms", "text": "reserve" }, { "from": "rooms", "to": "orch", "text": "none free" }, { "from": "orch", "to": "pay", "text": "refund" }],
+        "state": { "rooms": "warn" }, "value": { "orch": "compensating" } },
+      { "seconds": 8, "caption": "Easy to see and change the process, but the orchestrator knows every service and must not become a place for all business logic.",
+        "state": { "rooms": "ok" }, "value": { "orch": "cancelled, refunded" } }
+    ]
+  },
+  "cards": [
+    { "type": "summary", "text": [
+      "**Choreography:** services react to each other's events. Loose coupling, easy to add listeners; the overall flow is implicit and hard to follow.",
+      "",
+      "**Orchestration:** one component directs the steps with commands. The flow is explicit and easy to monitor; the orchestrator depends on every participant."
+    ] },
+    { "type": "explanation", "text": [
+      "**Choose choreography when** there are few steps, reactions are independent (send email, update statistics), and teams want to add consumers freely.",
+      "",
+      "**Choose orchestration when** the process has many steps, an order, timeouts and compensations (a saga), or when the business needs to see where each case is.",
+      "",
+      "**Mixing is normal:** an orchestrated booking saga that, when done, publishes BookingConfirmed for anyone to react to.",
+      "",
+      "**Pitfalls:**",
+      "",
+      "- Choreography: event chains nobody understands, cycles, \"where is it stuck?\" Without tracing it's hard to debug.",
+      "- Orchestration: a \"god service\" that contains all logic, with the other services reduced to data stores.",
+      "",
+      "**Tools:** orchestration engines such as Temporal, Camunda or AWS Step Functions store the process state durably, handle retries and timers, and show each running case."
+    ] },
+    { "type": "term", "text": [
+      "**Event:** a fact that happened (PaymentDone). Anyone may react.",
+      "",
+      "**Command:** a request to a specific service to do something (charge €40).",
+      "",
+      "**Choreography:** coordination through events, with no central controller.",
+      "",
+      "**Orchestration:** coordination by a central process that issues commands.",
+      "",
+      "**Compensating action:** a step that undoes the effect of an earlier one (refund)."
+    ] },
+    { "type": "source", "text": [
+      "- Chris Richardson: Microservices Patterns, chapter 4: Managing transactions with sagas.",
+      "- Sam Newman: Building Microservices, 2nd ed., chapter 6: Workflow.",
+      "- Bernd Ruecker: Practical Process Automation (O'Reilly, 2021)."
+    ] }
+  ],
+  "quiz": {
+    "question": "A booking process has 7 steps, timeouts and refunds, and the support team must see where each booking is. Which style fits better?",
+    "answers": [
+      "Choreography with events only",
+      "Orchestration with a process component",
+      "One synchronous call chain without a process"
+    ],
+    "correct": 2,
+    "explanation": "Many steps, compensations and visibility favour an explicit process. With choreography the flow would be scattered across 7 services."
+  }
+}

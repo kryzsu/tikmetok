@@ -1,0 +1,105 @@
+{
+  "title": "Graceful shutdown: no failed requests during a rollout",
+  "scene": {
+    "nodes": [
+      { "id": "router", "name": "Router", "icon": "balancer", "x": 50, "y": 10 },
+      { "id": "old", "name": "Old pod", "icon": "container", "x": 22, "y": 48, "value": "3 requests running" },
+      { "id": "new", "name": "New pod", "icon": "container", "x": 78, "y": 48, "value": "ready" },
+      { "id": "kubelet", "name": "Kubelet", "icon": "server", "x": 50, "y": 78 }
+    ],
+    "links": [["router", "old"], ["router", "new"], ["kubelet", "old"]],
+    "steps": [
+      { "seconds": 8, "caption": "During a rolling update, an old pod must stop. It is in the middle of 3 bookings.",
+        "messages": [{ "from": "router", "to": "old", "text": "book" }] },
+      { "seconds": 8, "caption": "Naive shutdown: the process is killed at once. The 3 running requests break, and patients see errors on every release.",
+        "state": { "old": "down" }, "value": { "old": "killed: 3 errors" } },
+      { "seconds": 8, "caption": "What OpenShift does: it removes the pod from the endpoints and, at the same moment, sends SIGTERM to the container.",
+        "messages": [{ "from": "kubelet", "to": "old", "text": "SIGTERM" }],
+        "state": { "old": "warn" }, "value": { "old": "3 requests running" }, "linkState": { "router-old": "broken" } },
+      { "seconds": 9, "caption": "Problem: \"at the same moment\" means the routers may need a few seconds to notice. New requests can still arrive at a pod that's shutting down.",
+        "messages": [{ "from": "router", "to": "old", "text": "late request" }],
+        "value": { "old": "+1 late request" } },
+      { "seconds": 8, "caption": "Fix 1: a preStop hook that sleeps 5–10 seconds. The pod keeps serving while the routers update.",
+        "state": { "old": "highlight" }, "value": { "old": "preStop: sleep 10" } },
+      { "seconds": 8, "caption": "Fix 2: on SIGTERM the app stops accepting new connections but finishes the running requests. Spring Boot does this with server.shutdown=graceful.",
+        "messages": [{ "from": "old", "to": "router", "text": "3 answers" }],
+        "state": { "old": "warn" }, "value": { "old": "finishing 3…" } },
+      { "seconds": 8, "caption": "Done, so the process exits by itself. All requests got their answer.",
+        "state": { "old": "hidden" } },
+      { "seconds": 9, "caption": "The hard limit: terminationGracePeriodSeconds (30 s by default). After it, SIGKILL ends the process anyway. preStop plus shutdown must fit within it.",
+        "messages": [{ "from": "router", "to": "new", "text": "book" }],
+        "value": { "kubelet": "grace period 30 s" } }
+    ]
+  },
+  "cards": [
+    { "type": "summary", "text": [
+      "When a pod stops: it's removed from the Service **and** gets **SIGTERM** at the same time, then **SIGKILL** after the grace period.",
+      "",
+      "For zero failed requests: a short **preStop sleep**, **graceful shutdown** in the app, and a grace period long enough for both."
+    ] },
+    { "type": "explanation", "text": [
+      "**The termination sequence:**",
+      "",
+      "1. The pod is marked Terminating and removed from endpoints (routers and kube-proxy update asynchronously).",
+      "2. The preStop hook runs, if defined.",
+      "3. SIGTERM is sent to the main process.",
+      "4. After `terminationGracePeriodSeconds` (counted from step 1), SIGKILL.",
+      "",
+      "**Common causes of errors during deploys:**",
+      "",
+      "- The app ignores SIGTERM because it isn't PID 1 (a shell script started it). Use `exec java …` or the exec form of ENTRYPOINT.",
+      "- No preStop delay: late requests hit a closed port.",
+      "- Long requests or batch work longer than the grace period.",
+      "- Kafka consumers that don't commit offsets and leave the group cleanly.",
+      "",
+      "**Readiness during shutdown:** Spring Boot reports readiness REFUSING_TRAFFIC once shutdown begins.",
+      "",
+      "**Also on the client side:** retries of idempotent requests cover the remaining rare cases."
+    ] },
+    { "type": "code", "title": "YAML + Spring", "text": [
+      "spec:",
+      "  terminationGracePeriodSeconds: 45",
+      "  containers:",
+      "  - name: booking",
+      "    lifecycle:",
+      "      preStop:",
+      "        sleep: { seconds: 10 }     # or exec: [\"sleep\", \"10\"]",
+      "",
+      "# application.yml",
+      "server:",
+      "  shutdown: graceful",
+      "spring:",
+      "  lifecycle:",
+      "    timeout-per-shutdown-phase: 30s",
+      "",
+      "# Dockerfile: exec form, so java gets SIGTERM directly",
+      "ENTRYPOINT [\"java\", \"-jar\", \"app.jar\"]"
+    ] },
+    { "type": "term", "text": [
+      "**SIGTERM:** a request to a process to shut down cleanly.",
+      "",
+      "**SIGKILL:** immediate termination; the process can't react.",
+      "",
+      "**preStop hook:** a command or pause run in the container before SIGTERM.",
+      "",
+      "**Grace period:** the maximum time a pod gets to shut down.",
+      "",
+      "**Connection draining:** letting existing connections finish while accepting no new ones."
+    ] },
+    { "type": "source", "text": [
+      "- Kubernetes documentation: Pod Lifecycle, Termination of Pods; Container Lifecycle Hooks.",
+      "- Spring Boot documentation: Graceful Shutdown.",
+      "- Red Hat OpenShift documentation: Graceful termination."
+    ] }
+  ],
+  "quiz": {
+    "question": "Why add a short preStop sleep when the app already shuts down gracefully on SIGTERM?",
+    "answers": [
+      "To make the rollout slower on purpose",
+      "Because routers may still send new requests for a few seconds after the pod is removed",
+      "Because SIGTERM is only sent after preStop fails"
+    ],
+    "correct": 2,
+    "explanation": "Endpoint removal and SIGTERM happen at the same time, but routers update a bit later. The sleep keeps the pod serving until no new requests arrive."
+  }
+}

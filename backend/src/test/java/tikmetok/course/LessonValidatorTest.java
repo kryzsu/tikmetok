@@ -43,13 +43,18 @@ class LessonValidatorTest {
 
     @Test
     void everySeedLessonIsValid() throws Exception {
-        for (String slug : new String[] {"01-why-distribute", "02-lost-response", "03-idempotency", "04-cap", "05-saga", "06-lost-update", "07-load-balancer", "08-kafka-at-most-once", "09-kafka-at-least-once", "10-autoscale-requests", "11-autoscale-events",
-                "12-docker-image-container", "13-docker-layers", "14-docker-volumes", "15-docker-networking",
-                "16-docker-first-container", "17-docker-run-options", "18-docker-compose",
-                "19-docker-publish", "20-docker-pull-run", "21-tiers-dental-practice",
-                "22-p2p", "23-hybrid-p2p"})
-            try (var in = getClass().getResourceAsStream("/seed/lessons/" + slug + ".json")) {
-                assertThat(LessonValidator.forPublishing(json.readTree(in), false)).as(slug).isEmpty();
+        JsonNode course;
+        try (var in = getClass().getResourceAsStream("/seed/course.json")) { course = json.readTree(in); }
+        int count = 0;
+        for (JsonNode chapter : course.get("chapters"))
+            for (JsonNode lesson : chapter.get("lessons")) {
+                String slug = lesson.asText();
+                try (var in = getClass().getResourceAsStream("/seed/lessons/" + slug + ".json")) {
+                    assertThat(in).as(slug + ".json exists").isNotNull();
+                    assertThat(LessonValidator.forPublishing(json.readTree(in), false)).as(slug).isEmpty();
+                }
+                count++;
             }
+        assertThat(count).isEqualTo(62);
     }
 }

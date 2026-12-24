@@ -1,0 +1,77 @@
+{
+  "title": "Synchronous or asynchronous: call or message?",
+  "scene": {
+    "nodes": [
+      { "id": "phone", "name": "Patient", "icon": "phone", "x": 14, "y": 40 },
+      { "id": "booking", "name": "Booking", "icon": "server", "x": 46, "y": 40 },
+      { "id": "sms", "name": "SMS service", "icon": "server", "x": 84, "y": 14 },
+      { "id": "queue", "name": "Queue", "icon": "queue", "x": 84, "y": 70, "state": "hidden" }
+    ],
+    "links": [["phone", "booking"], ["booking", "sms"], ["booking", "queue"], ["queue", "sms"]],
+    "steps": [
+      { "seconds": 7, "caption": "After a booking, the patient gets a confirmation SMS. First design: Booking calls the SMS service directly and waits for the answer.",
+        "messages": [{ "from": "phone", "to": "booking", "text": "book Tue 10:00" }] },
+      { "seconds": 6, "caption": "Synchronous call: the request goes out, Booking waits, the answer comes back, then Booking answers the patient.",
+        "messages": [{ "from": "booking", "to": "sms", "text": "send SMS" }, { "from": "sms", "to": "booking", "text": "sent" }] },
+      { "seconds": 7, "caption": "The SMS provider becomes slow: 8 seconds per message. Now every booking takes 8 seconds, although the booking itself is ready.",
+        "messages": [{ "from": "booking", "to": "sms", "text": "send SMS" }],
+        "state": { "sms": "warn", "phone": "warn" }, "value": { "sms": "8 s per call", "phone": "waiting…" } },
+      { "seconds": 7, "caption": "Then the SMS service is down. Bookings fail with an error, just because a reminder can't be sent.",
+        "state": { "sms": "down", "phone": "down" }, "value": { "sms": "down", "phone": "error 500" }, "linkState": { "booking-sms": "broken" } },
+      { "seconds": 8, "caption": "Second design: Booking puts an \"SMS wanted\" message in a queue and answers the patient at once. It doesn't wait for the SMS.",
+        "messages": [{ "from": "booking", "to": "queue", "text": "SMS wanted" }, { "from": "booking", "to": "phone", "text": "booked ✓" }],
+        "state": { "queue": "ok", "phone": "ok" }, "value": { "phone": "booked", "queue": "1 waiting" }, "linkState": { "booking-sms": "hidden" } },
+      { "seconds": 7, "caption": "The SMS service is still down. The messages wait safely in the queue, and booking keeps working.",
+        "value": { "queue": "12 waiting" } },
+      { "seconds": 7, "caption": "When it comes back, it works through the queue at its own pace.",
+        "messages": [{ "from": "queue", "to": "sms", "text": "SMS wanted ×12" }],
+        "state": { "sms": "ok" }, "value": { "sms": "catching up", "queue": "0 waiting" } },
+      { "seconds": 8, "caption": "But some things need an answer now: \"is Tuesday 10:00 still free?\" That stays a synchronous call. Use messages for work that may happen a bit later." }
+    ]
+  },
+  "cards": [
+    { "type": "summary", "text": [
+      "**Synchronous:** the caller sends a request and waits for the answer (HTTP, gRPC). Simple, but the caller is only as fast and as available as the slowest service it calls.",
+      "",
+      "**Asynchronous:** the sender puts a message in a queue or topic and continues. Sender and receiver don't need to be up at the same time."
+    ] },
+    { "type": "explanation", "text": [
+      "**Use synchronous calls when** the caller needs the answer to continue: price lookup, free slot check, login.",
+      "",
+      "**Use messages when** the work can happen later, or several services must react: confirmation emails, invoices, statistics, search index updates.",
+      "",
+      "**Availability multiplies.** If Booking calls three services in a chain, each up 99.9% of the time, Booking is up at most 99.9% × 99.9% × 99.9% ≈ 99.7%. With a queue in between, a receiver's outage only delays work.",
+      "",
+      "**What asynchronous costs:**",
+      "",
+      "- The patient sees \"booked\" before the SMS is sent. The system is **eventually consistent**.",
+      "- Errors show up later, somewhere else. You need monitoring of queue length and failed messages.",
+      "- Messages can arrive twice or out of order, so receivers must be idempotent.",
+      "",
+      "**Asynchronous request-reply** is possible too: send a request message with a reply address and a correlation ID, and handle the answer when it arrives."
+    ] },
+    { "type": "term", "text": [
+      "**Synchronous call:** the caller blocks until the answer arrives.",
+      "",
+      "**Asynchronous messaging:** the sender continues without waiting; a broker stores the message.",
+      "",
+      "**Temporal coupling:** both sides must be running at the same time for the interaction to work.",
+      "",
+      "**Eventual consistency:** all parts agree after a while, not at every moment."
+    ] },
+    { "type": "source", "text": [
+      "- Gregor Hohpe, Bobby Woolf: Enterprise Integration Patterns (Addison-Wesley, 2003).",
+      "- Chris Richardson: Microservices Patterns (Manning, 2018), chapter 3: Interprocess communication."
+    ] }
+  ],
+  "quiz": {
+    "question": "Booking calls Payments, Rooms and SMS synchronously, one after another. Each is available 99% of the time. At most how available is booking?",
+    "answers": [
+      "99%",
+      "About 97%",
+      "99.9%"
+    ],
+    "correct": 2,
+    "explanation": "All three must be up at the same time: 0.99 × 0.99 × 0.99 ≈ 0.97. Every synchronous dependency lowers the caller's availability."
+  }
+}

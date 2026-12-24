@@ -1,0 +1,102 @@
+{
+  "title": "How login with Keycloak works (OpenID Connect)",
+  "scene": {
+    "nodes": [
+      { "id": "browser", "name": "Browser", "icon": "laptop", "x": 14, "y": 42 },
+      { "id": "app", "name": "Learning app", "icon": "server", "x": 50, "y": 12 },
+      { "id": "kc", "name": "Keycloak", "icon": "card", "x": 50, "y": 72 },
+      { "id": "api", "name": "API", "icon": "server", "x": 86, "y": 42 }
+    ],
+    "links": [["browser", "app"], ["browser", "kc"], ["browser", "api"], ["api", "kc"]],
+    "steps": [
+      { "seconds": 8, "caption": "This very app uses Keycloak. The app never sees your password; Keycloak handles login and hands out tokens. Here is the flow: authorization code with PKCE." },
+      { "seconds": 8, "caption": "The app makes a random secret (code verifier) and keeps it. It redirects the browser to Keycloak with only a hash of it (code challenge).",
+        "messages": [{ "from": "app", "to": "browser", "text": "go to Keycloak" }, { "from": "browser", "to": "kc", "text": "challenge=Xy9…" }],
+        "value": { "browser": "keeps verifier" } },
+      { "seconds": 7, "caption": "You type your username and password on Keycloak's own page.",
+        "state": { "kc": "highlight" }, "value": { "kc": "login page" } },
+      { "seconds": 8, "caption": "Keycloak redirects back to the app with a short-lived, one-time authorization code in the URL. Not a token yet.",
+        "messages": [{ "from": "kc", "to": "browser", "text": "code=a81…" }],
+        "state": { "kc": "ok" }, "value": { "kc": "" } },
+      { "seconds": 8, "caption": "The app exchanges the code plus the original verifier for tokens. Keycloak checks that hash(verifier) matches the challenge.",
+        "messages": [{ "from": "browser", "to": "kc", "text": "code + verifier" }],
+        "value": { "kc": "hash matches ✓" } },
+      { "seconds": 8, "caption": "Response: an ID token (who you are, for the app), an access token (for calling the API), and a refresh token.",
+        "messages": [{ "from": "kc", "to": "browser", "text": "tokens" }],
+        "value": { "browser": "access token (5 min)", "kc": "" } },
+      { "seconds": 8, "caption": "Each API call carries the access token. The API checks the signature with Keycloak's public key, with no call to Keycloak per request.",
+        "messages": [{ "from": "browser", "to": "api", "text": "Bearer eyJ…" }],
+        "state": { "api": "highlight" }, "value": { "api": "role: student ✓" } },
+      { "seconds": 8, "caption": "The access token expires after a few minutes. The app uses the refresh token to get a new one quietly. Logging out ends the Keycloak session.",
+        "messages": [{ "from": "browser", "to": "kc", "text": "refresh" }],
+        "state": { "api": "ok" } },
+      { "seconds": 8, "caption": "Why PKCE? An attacker who steals the code from the redirect can't use it: they don't have the verifier, which never left the browser." }
+    ]
+  },
+  "cards": [
+    { "type": "summary", "text": [
+      "**OpenID Connect (OIDC)** is login built on OAuth 2.0.",
+      "",
+      "**Authorization code + PKCE:** browser goes to the identity provider → user logs in there → a one-time code comes back → the app exchanges it, with its secret verifier, for tokens.",
+      "",
+      "The app never handles the password. APIs verify tokens by signature."
+    ] },
+    { "type": "explanation", "text": [
+      "**Three tokens:**",
+      "",
+      "- **ID token:** for the app; tells who logged in (name, subject ID). Don't send it to APIs.",
+      "- **Access token:** for APIs; short-lived, has audience, scopes and roles.",
+      "- **Refresh token:** gets new access tokens without logging in again; keep it safe; it can be revoked.",
+      "",
+      "**Why not the old implicit flow?** It returned tokens directly in the URL, where they leaked into history and logs. Current OAuth security advice: code flow with PKCE for every client, including single-page apps and mobile apps.",
+      "",
+      "**Single sign-on:** with a Keycloak session cookie, a second app logs you in without asking again.",
+      "",
+      "**Federation:** Keycloak can delegate login to a university SSO, Google or Active Directory; the apps still talk only to Keycloak.",
+      "",
+      "**Privacy note from this app's README:** the server stores only your Keycloak `sub` identifier, not your name or email."
+    ] },
+    { "type": "code", "title": "HTTP", "text": [
+      "# 1. redirect the browser",
+      "GET /realms/tikmetok/protocol/openid-connect/auth",
+      "    ?client_id=tikmetok-web&response_type=code",
+      "    &redirect_uri=https://app.example/&scope=openid",
+      "    &code_challenge=Xy9…&code_challenge_method=S256&state=r4nd",
+      "",
+      "# 2. Keycloak redirects back",
+      "https://app.example/?code=a81…&state=r4nd",
+      "",
+      "# 3. exchange the code",
+      "POST /realms/tikmetok/protocol/openid-connect/token",
+      "grant_type=authorization_code&code=a81…",
+      "&code_verifier=<the original random string>",
+      "&client_id=tikmetok-web&redirect_uri=https://app.example/"
+    ] },
+    { "type": "term", "text": [
+      "**OpenID Connect:** an identity layer on OAuth 2.0 that adds login and the ID token.",
+      "",
+      "**Authorization code:** a one-time code exchanged for tokens.",
+      "",
+      "**PKCE:** Proof Key for Code Exchange; binds the code to the client that started the login.",
+      "",
+      "**Identity provider (IdP):** the service that authenticates users, here Keycloak.",
+      "",
+      "**Single sign-on (SSO):** one login for many applications."
+    ] },
+    { "type": "source", "text": [
+      "- OpenID Connect Core 1.0 specification.",
+      "- RFC 7636: Proof Key for Code Exchange; RFC 9700: Best Current Practice for OAuth 2.0 Security.",
+      "- Keycloak documentation: Securing applications, OpenID Connect."
+    ] }
+  ],
+  "quiz": {
+    "question": "What does PKCE protect against?",
+    "answers": [
+      "Someone who intercepts the authorization code using it to get tokens",
+      "Users choosing weak passwords",
+      "The API being called without HTTPS"
+    ],
+    "correct": 1,
+    "explanation": "Without the verifier that only the original app holds, a stolen code can't be exchanged for tokens."
+  }
+}

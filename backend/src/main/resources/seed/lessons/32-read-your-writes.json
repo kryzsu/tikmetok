@@ -1,0 +1,79 @@
+{
+  "title": "Read your own writes: where did my booking go?",
+  "scene": {
+    "nodes": [
+      { "id": "phone", "name": "Patient", "icon": "phone", "x": 12, "y": 42 },
+      { "id": "app", "name": "Booking", "icon": "server", "x": 42, "y": 42 },
+      { "id": "leader", "name": "Leader", "icon": "database", "x": 82, "y": 12, "value": "–" },
+      { "id": "follower", "name": "Follower", "icon": "database", "x": 82, "y": 72, "value": "–" }
+    ],
+    "links": [["phone", "app"], ["app", "leader"], ["app", "follower"], ["leader", "follower"]],
+    "steps": [
+      { "seconds": 7, "caption": "Writes go to the leader, reads to a follower, as in the replication lesson. The patient books Tuesday 10:00.",
+        "messages": [{ "from": "phone", "to": "app", "text": "book Tue 10:00" }, { "from": "app", "to": "leader", "text": "INSERT" }],
+        "value": { "leader": "Tue 10:00" } },
+      { "seconds": 6, "caption": "The app answers \"booked\" and shows the list of the patient's appointments.",
+        "messages": [{ "from": "app", "to": "phone", "text": "booked ✓" }] },
+      { "seconds": 8, "caption": "The list is read from the follower, which is 1 second behind. The new appointment isn't there.",
+        "messages": [{ "from": "app", "to": "follower", "text": "my bookings?" }, { "from": "follower", "to": "app", "text": "none" }],
+        "state": { "follower": "warn", "phone": "warn" }, "value": { "follower": "lag 1 s", "phone": "\"none\"?!" } },
+      { "seconds": 7, "caption": "The patient thinks it failed and books again. Now there may be two appointments, or an angry phone call.",
+        "messages": [{ "from": "phone", "to": "app", "text": "book again" }] },
+      { "seconds": 7, "caption": "Other users may see the booking a second later; that's fine. But the person who just wrote must see their own change.",
+        "messages": [{ "from": "leader", "to": "follower", "text": "Tue 10:00" }],
+        "state": { "follower": "ok", "phone": "ok" }, "value": { "follower": "Tue 10:00", "phone": "" } },
+      { "seconds": 9, "caption": "Fix 1: for a short time after a write, read that user's data from the leader. The app remembers \"wrote at 10:41:07\" in the session.",
+        "messages": [{ "from": "app", "to": "leader", "text": "my bookings?" }, { "from": "leader", "to": "app", "text": "Tue 10:00" }],
+        "value": { "app": "recent write → leader" } },
+      { "seconds": 9, "caption": "Fix 2: remember the log position of the write and read from a follower only once it has reached that position.",
+        "messages": [{ "from": "app", "to": "follower", "text": "at log ≥ #812?" }],
+        "value": { "app": "wait for #812", "follower": "at #812 ✓" } },
+      { "seconds": 7, "caption": "Fix 3: simply show the result of the write itself. The app already knows the new booking; it doesn't have to read it back." }
+    ]
+  },
+  "cards": [
+    { "type": "summary", "text": [
+      "**Read-your-writes consistency:** after a user changes something, that user's own reads always show the change.",
+      "",
+      "With asynchronous replicas it isn't automatic: a read from a lagging follower can hide a write that just succeeded."
+    ] },
+    { "type": "explanation", "text": [
+      "**Ways to provide it:**",
+      "",
+      "- **Read from the leader** for data the user can edit, or for a short time after their last write.",
+      "- **Track the write position:** store the log position (PostgreSQL LSN, MySQL GTID) with the session; route reads to a replica that has caught up, or wait.",
+      "- **Sticky sessions to one replica** reduce surprises, but don't guarantee anything after a failover.",
+      "- **Return the new state from the write** and update the screen from it.",
+      "",
+      "**Related guarantees:**",
+      "",
+      "- **Monotonic reads:** a user never sees data go back in time (newer replica first, older one next).",
+      "- **Consistent prefix reads:** if B happened after A, nobody sees B without A.",
+      "",
+      "**Across devices** it's harder: the booking was made on the phone, and the laptop must see it too. The write position must then be stored per user on the server, not in one device's session."
+    ] },
+    { "type": "term", "text": [
+      "**Read-your-writes (read-after-write) consistency:** a user always sees their own earlier writes.",
+      "",
+      "**Stale read:** a read that returns an older version of the data.",
+      "",
+      "**Monotonic reads:** successive reads by one user never move back in time.",
+      "",
+      "**LSN:** log sequence number, a position in PostgreSQL's write-ahead log."
+    ] },
+    { "type": "source", "text": [
+      "- Martin Kleppmann: Designing Data-Intensive Applications, chapter 5: Problems with Replication Lag.",
+      "- Douglas Terry et al.: Session Guarantees for Weakly Consistent Replicated Data (1994)."
+    ] }
+  ],
+  "quiz": {
+    "question": "Which fix gives read-your-writes even when reads normally go to followers?",
+    "answers": [
+      "Add more followers",
+      "Cache the follower's answers for an hour",
+      "Read the user's own data from the leader for a short time after they write"
+    ],
+    "correct": 3,
+    "explanation": "The leader always has the user's latest write. More followers or caching only make stale reads more likely."
+  }
+}

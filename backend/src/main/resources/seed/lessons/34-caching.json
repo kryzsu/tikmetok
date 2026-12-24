@@ -1,0 +1,101 @@
+{
+  "title": "Caching: fast, until it's wrong",
+  "scene": {
+    "nodes": [
+      { "id": "phone", "name": "Patients", "icon": "phone", "x": 12, "y": 42 },
+      { "id": "app", "name": "Booking", "icon": "server", "x": 42, "y": 42 },
+      { "id": "cache", "name": "Cache", "icon": "queue", "x": 82, "y": 12, "value": "empty" },
+      { "id": "db", "name": "Database", "icon": "database", "x": 82, "y": 72, "value": "price €40" }
+    ],
+    "links": [["phone", "app"], ["app", "cache"], ["app", "db"]],
+    "steps": [
+      { "seconds": 7, "caption": "Every page shows the price list. The database answers in 30 ms, and thousands of patients ask the same thing." },
+      { "seconds": 8, "caption": "Cache-aside: Booking asks the cache first. It's empty (a miss), so it reads the database and stores the answer in the cache.",
+        "messages": [{ "from": "app", "to": "cache", "text": "prices?" }, { "from": "app", "to": "db", "text": "SELECT prices" }],
+        "value": { "cache": "€40 (TTL 10 min)" } },
+      { "seconds": 7, "caption": "The next requests are hits: answered from memory in 1 ms. The database rests.",
+        "messages": [{ "from": "app", "to": "cache", "text": "prices?" }, { "from": "cache", "to": "app", "text": "€40 (1 ms)" }],
+        "state": { "cache": "highlight" } },
+      { "seconds": 8, "caption": "The clinic raises the price to €45 in the database. The cache still holds €40.",
+        "state": { "cache": "warn" }, "value": { "db": "price €45", "cache": "€40 (stale)" } },
+      { "seconds": 8, "caption": "Patients see the old price until the entry expires. That's the trade-off: speed for possibly stale data.",
+        "messages": [{ "from": "cache", "to": "app", "text": "€40" }],
+        "state": { "phone": "warn" }, "value": { "phone": "sees €40" } },
+      { "seconds": 8, "caption": "Fix: when the price changes, the app deletes the cache entry. The next read is a miss and loads €45.",
+        "messages": [{ "from": "app", "to": "cache", "text": "DELETE prices" }],
+        "state": { "cache": "ok", "phone": "ok" }, "value": { "cache": "empty", "phone": "" } },
+      { "seconds": 8, "caption": "Cache stampede: a popular entry expires, and 500 requests miss at the same moment. All of them hit the database.",
+        "messages": [{ "from": "app", "to": "db", "text": "SELECT ×500" }],
+        "state": { "db": "down" }, "value": { "db": "overloaded" } },
+      { "seconds": 9, "caption": "Fix: let only one request reload the value while the others wait or get the old value a bit longer. Also add random spread to the expiry times.",
+        "messages": [{ "from": "app", "to": "db", "text": "SELECT ×1" }],
+        "state": { "db": "ok" }, "value": { "db": "price €45", "cache": "€45" } }
+    ]
+  },
+  "cards": [
+    { "type": "summary", "text": [
+      "A **cache** keeps copies of expensive answers close and in memory. It cuts latency and load.",
+      "",
+      "Its price is **staleness**: the copy can be older than the source. Decide how stale each piece of data may be."
+    ] },
+    { "type": "explanation", "text": [
+      "**Patterns:**",
+      "",
+      "- **Cache-aside:** the app reads the cache, on a miss reads the database and fills the cache. The most common pattern.",
+      "- **Read-through / write-through:** the cache library loads from and writes to the database itself.",
+      "- **Write-behind:** writes go to the cache and reach the database later. Fast, but data can be lost.",
+      "",
+      "**Keeping it fresh:**",
+      "",
+      "- **TTL:** entries expire after a time. Simple; data is stale for at most the TTL.",
+      "- **Invalidation on write:** delete the entry when the data changes. Delete rather than update, to avoid races between two writers.",
+      "- **Events:** other services listen to change events and drop their copies.",
+      "",
+      "**Classic problems:**",
+      "",
+      "- **Stampede:** many misses at once overload the source. Use request coalescing (single flight), early refresh, and jittered TTLs.",
+      "- **Caching errors or empty results** too long.",
+      "- **Local caches in several pods** disagree with each other. A shared cache (Redis) or short TTLs help.",
+      "",
+      "**Don't cache** what must be exact right now: account balance before a payment, the last free slot."
+    ] },
+    { "type": "code", "title": "Spring", "text": [
+      "@Cacheable(cacheNames = \"prices\", key = \"#clinicId\")",
+      "public PriceList prices(long clinicId) {",
+      "    return repo.loadPrices(clinicId);         // only on a miss",
+      "}",
+      "",
+      "@CacheEvict(cacheNames = \"prices\", key = \"#clinicId\")",
+      "public void changePrice(long clinicId, Price p) {",
+      "    repo.save(clinicId, p);",
+      "}",
+      "",
+      "# application.yml (Redis, entries expire after 10 min)",
+      "spring.cache.redis.time-to-live: 10m"
+    ] },
+    { "type": "term", "text": [
+      "**Cache hit / miss:** the value was / wasn't in the cache.",
+      "",
+      "**TTL (time to live):** how long an entry stays valid.",
+      "",
+      "**Invalidation:** removing an entry because the source changed.",
+      "",
+      "**Cache stampede (dogpile):** many simultaneous misses for the same key overload the source."
+    ] },
+    { "type": "source", "text": [
+      "- AWS whitepaper: Database Caching Strategies Using Redis.",
+      "- Spring Framework documentation: Cache Abstraction.",
+      "- Phil Karlton: \"There are only two hard things in Computer Science: cache invalidation and naming things.\""
+    ] }
+  ],
+  "quiz": {
+    "question": "A price changes in the database. What is the safest way to keep a cache-aside cache correct?",
+    "answers": [
+      "Delete the cache entry when the price is saved",
+      "Never let entries expire",
+      "Write the new price only to the cache"
+    ],
+    "correct": 1,
+    "explanation": "Deleting the entry forces the next read to load the new value. Entries that never expire stay wrong; writing only to the cache loses the database as the source of truth."
+  }
+}

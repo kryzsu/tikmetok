@@ -1,0 +1,97 @@
+{
+  "title": "Kafka partitions and consumer groups",
+  "scene": {
+    "nodes": [
+      { "id": "prod", "name": "Booking", "icon": "server", "x": 12, "y": 42 },
+      { "id": "p0", "name": "Partition 0", "icon": "queue", "x": 46, "y": 12 },
+      { "id": "p1", "name": "Partition 1", "icon": "queue", "x": 46, "y": 42 },
+      { "id": "p2", "name": "Partition 2", "icon": "queue", "x": 46, "y": 72 },
+      { "id": "c1", "name": "SMS pod 1", "icon": "server", "x": 84, "y": 22, "value": "P0 P1 P2" },
+      { "id": "c2", "name": "SMS pod 2", "icon": "server", "x": 84, "y": 62, "state": "hidden" }
+    ],
+    "links": [["prod", "p0"], ["prod", "p1"], ["prod", "p2"], ["p0", "c1"], ["p1", "c1"], ["p2", "c1"], ["p0", "c2"], ["p1", "c2"], ["p2", "c2"]],
+    "steps": [
+      { "seconds": 8, "caption": "The topic \"bookings\" is split into 3 partitions. Each partition is its own ordered log, and they can live on different brokers.",
+        "linkState": { "p1-c2": "hidden", "p2-c2": "hidden", "p0-c2": "hidden" } },
+      { "seconds": 8, "caption": "The message key decides the partition: hash(key) mod 3. Key = patient ID, so all events of one patient land in the same partition.",
+        "messages": [{ "from": "prod", "to": "p1", "text": "patient 17: booked" }],
+        "value": { "p1": "17: booked" } },
+      { "seconds": 7, "caption": "Order is guaranteed within a partition: patient 17's cancel always comes after the booking.",
+        "messages": [{ "from": "prod", "to": "p1", "text": "patient 17: cancel" }, { "from": "prod", "to": "p0", "text": "patient 4: booked" }],
+        "value": { "p1": "17: booked, cancel", "p0": "4: booked" } },
+      { "seconds": 7, "caption": "One SMS pod in consumer group \"sms\" reads all three partitions.",
+        "messages": [{ "from": "p0", "to": "c1", "text": "4: booked" }, { "from": "p1", "to": "c1", "text": "17: booked" }] },
+      { "seconds": 8, "caption": "A second pod joins the same group. Kafka rebalances: each partition goes to exactly one pod in the group.",
+        "state": { "c2": "ok" }, "value": { "c1": "P0 P1", "c2": "P2" },
+        "linkState": { "p2-c1": "hidden", "p2-c2": "", "p0-c2": "hidden", "p1-c2": "hidden" } },
+      { "seconds": 7, "caption": "Now two pods share the work, and patient 17's events are still handled by one pod, in order.",
+        "messages": [{ "from": "p1", "to": "c1", "text": "17: cancel" }, { "from": "p2", "to": "c2", "text": "9: booked" }] },
+      { "seconds": 8, "caption": "A third and a fourth pod? Only 3 partitions exist, so the fourth pod would sit idle. The partition count limits parallelism in a group.",
+        "value": { "c2": "P2 (max 3 pods)" } },
+      { "seconds": 8, "caption": "Another service, billing, reads the same topic with its own group. Each group gets every message and keeps its own offsets.",
+        "value": { "prod": "2 groups" } }
+    ]
+  },
+  "cards": [
+    { "type": "summary", "text": [
+      "A **topic** is split into **partitions**; each is an ordered log. The **message key** picks the partition, so messages with the same key keep their order.",
+      "",
+      "In a **consumer group**, each partition is read by exactly one consumer. More partitions allow more consumers working in parallel. Different groups each get all messages."
+    ] },
+    { "type": "explanation", "text": [
+      "**Choosing the key:** use the thing whose events must stay in order: booking ID, patient ID, account ID. No key spreads messages evenly but gives no order guarantee between them.",
+      "",
+      "**Hot keys:** if one key is very busy, its partition and consumer become a bottleneck.",
+      "",
+      "**How many partitions:** enough for the parallelism you expect later (for example 12 for up to 12 consumers). Adding partitions later changes `hash(key) mod N`, so a key may move to another partition and lose ordering for a moment.",
+      "",
+      "**Rebalancing:** when a consumer joins, leaves or stops sending heartbeats, partitions are reassigned. During a rebalance processing pauses briefly. Slow processing beyond `max.poll.interval.ms` makes Kafka think the consumer died.",
+      "",
+      "**Offsets per group and partition:** each group stores its own position in each partition. A new group can start from the beginning and replay history.",
+      "",
+      "**Consumer lag** (newest offset minus committed offset) shows whether consumers keep up. It's the main metric to scale on."
+    ] },
+    { "type": "code", "title": "Java", "text": [
+      "// producer: the key chooses the partition",
+      "producer.send(new ProducerRecord<>(\"bookings\",",
+      "    patientId,                    // key",
+      "    bookingJson));                // value",
+      "",
+      "// consumer: same group.id = share the work",
+      "props.put(\"group.id\", \"sms\");",
+      "consumer.subscribe(List.of(\"bookings\"));",
+      "",
+      "# create a topic with 3 partitions",
+      "kafka-topics.sh --create --topic bookings \\",
+      "  --partitions 3 --replication-factor 3 --bootstrap-server kafka:9092",
+      "",
+      "# lag per partition",
+      "kafka-consumer-groups.sh --describe --group sms --bootstrap-server kafka:9092"
+    ] },
+    { "type": "term", "text": [
+      "**Partition:** an ordered, append-only part of a topic.",
+      "",
+      "**Message key:** determines the partition; same key, same partition.",
+      "",
+      "**Consumer group:** consumers that share the partitions of a topic; each message is handled by one member.",
+      "",
+      "**Rebalance:** reassigning partitions among the members of a group.",
+      "",
+      "**Consumer lag:** how many messages a group still has to process."
+    ] },
+    { "type": "source", "text": [
+      "- Apache Kafka documentation: Introduction (topics, partitions, consumer groups).",
+      "- Gwen Shapira et al.: Kafka: The Definitive Guide, 2nd ed. (O'Reilly, 2021), chapters 3–4."
+    ] }
+  ],
+  "quiz": {
+    "question": "A topic has 4 partitions. The consumer group \"sms\" has 6 pods. How many pods receive messages?",
+    "answers": [
+      "6, each gets a share",
+      "4, two pods stay idle",
+      "1, the others are backups"
+    ],
+    "correct": 2,
+    "explanation": "Within a group each partition goes to exactly one consumer. With 4 partitions at most 4 consumers are busy; the rest wait in case one fails."
+  }
+}

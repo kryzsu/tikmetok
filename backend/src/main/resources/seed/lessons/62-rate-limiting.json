@@ -1,0 +1,101 @@
+{
+  "title": "Rate limiting: protecting the booking API",
+  "scene": {
+    "nodes": [
+      { "id": "patient", "name": "Patient", "icon": "phone", "x": 14, "y": 12 },
+      { "id": "bot", "name": "Scraper bot", "icon": "laptop", "x": 14, "y": 72 },
+      { "id": "gw", "name": "Gateway", "icon": "balancer", "x": 50, "y": 42, "value": "limit: 10 / s per client" },
+      { "id": "api", "name": "Booking API", "icon": "server", "x": 86, "y": 42, "value": "load 30%" }
+    ],
+    "links": [["patient", "gw"], ["bot", "gw"], ["gw", "api"]],
+    "steps": [
+      { "seconds": 7, "caption": "Patients check free slots a few times per minute. Normal load.",
+        "messages": [{ "from": "patient", "to": "gw", "text": "free slots?" }, { "from": "gw", "to": "api", "text": "free slots?" }] },
+      { "seconds": 8, "caption": "A competitor's bot scrapes all free slots of all clinics: 500 requests per second. Without limits, everything is passed on.",
+        "messages": [{ "from": "bot", "to": "gw", "text": "×500 / s" }, { "from": "gw", "to": "api", "text": "×500 / s" }],
+        "state": { "bot": "warn", "api": "down" }, "value": { "api": "load 400%" } },
+      { "seconds": 7, "caption": "Real patients time out. One client has taken the service from everyone.",
+        "state": { "patient": "down" }, "value": { "patient": "timeout" } },
+      { "seconds": 9, "caption": "Token bucket per client: each one has a bucket of 20 tokens, refilled at 10 per second. Each request costs a token; short bursts are fine.",
+        "state": { "gw": "highlight", "api": "ok", "patient": "ok" }, "value": { "api": "load 30%", "patient": "" } },
+      { "seconds": 8, "caption": "The bot empties its bucket in a fraction of a second. Further requests get 429 Too Many Requests with Retry-After, without touching the API.",
+        "messages": [{ "from": "bot", "to": "gw", "text": "×500 / s" }, { "from": "gw", "to": "bot", "text": "429 Retry-After 1" }],
+        "value": { "bot": "490 / s rejected" } },
+      { "seconds": 7, "caption": "The patient's bucket is full, and their requests go through as usual.",
+        "messages": [{ "from": "patient", "to": "gw", "text": "book Tue 10:00" }, { "from": "gw", "to": "api", "text": "book Tue 10:00" }],
+        "state": { "gw": "ok" } },
+      { "seconds": 9, "caption": "Identify clients by API key or user ID, not only by IP: many patients may share one hospital network IP, and bots rotate IPs.",
+        "value": { "gw": "key: user or API key" } },
+      { "seconds": 8, "caption": "A global limit protects the API too: beyond its capacity, shed load early with 503 rather than slowing down for everyone." }
+    ]
+  },
+  "cards": [
+    { "type": "summary", "text": [
+      "**Rate limiting** caps how many requests a client may make per time unit, so that one client (buggy, greedy or hostile) can't exhaust the service for others.",
+      "",
+      "Excess requests get **429 Too Many Requests**, ideally with **Retry-After**."
+    ] },
+    { "type": "explanation", "text": [
+      "**Algorithms:**",
+      "",
+      "- **Token bucket:** a bucket of N tokens, refilled at rate R. Allows bursts up to N, average R. The most common.",
+      "- **Leaky bucket:** requests leave at a constant rate; smooths traffic.",
+      "- **Fixed window:** count per minute; simple, but allows double bursts at window edges.",
+      "- **Sliding window:** smoother version of the fixed window.",
+      "",
+      "**Where to limit:** at the edge (gateway, API management such as 3scale, the router) for cheap rejection; inside the service for expensive operations (sending SMS, login attempts).",
+      "",
+      "**With several gateway pods,** limits must be shared (counters in Redis) or divided per pod, or each pod allows the full limit.",
+      "",
+      "**Different limits** for different plans and endpoints: searching is cheap, booking and login get stricter limits (login limits also slow down password guessing).",
+      "",
+      "**Clients should behave:** respect 429 and Retry-After, back off with jitter.",
+      "",
+      "**Rate limiting is not DDoS protection.** A large attack must be stopped before it reaches the cluster, at a CDN or the provider's network."
+    ] },
+    { "type": "code", "title": "Bucket4j", "text": [
+      "Bucket newBucket() {",
+      "    return Bucket.builder()",
+      "        .addLimit(limit -> limit.capacity(20)          // burst",
+      "            .refillGreedy(10, Duration.ofSeconds(1))) // 10 per second",
+      "        .build();",
+      "}",
+      "",
+      "Map<String, Bucket> buckets = new ConcurrentHashMap<>();",
+      "",
+      "Bucket b = buckets.computeIfAbsent(clientId, k -> newBucket());",
+      "if (!b.tryConsume(1)) {",
+      "    response.setHeader(\"Retry-After\", \"1\");",
+      "    response.setStatus(429);",
+      "    return;",
+      "}"
+    ] },
+    { "type": "term", "text": [
+      "**Rate limit:** the maximum number of requests allowed per time unit.",
+      "",
+      "**Token bucket:** algorithm that allows bursts up to the bucket size and a steady refill rate.",
+      "",
+      "**429 Too Many Requests:** HTTP status for a client that exceeded its limit.",
+      "",
+      "**Throttling:** slowing down or rejecting requests above a limit.",
+      "",
+      "**Load shedding:** rejecting work when the whole service is over capacity."
+    ] },
+    { "type": "source", "text": [
+      "- RFC 6585: Additional HTTP Status Codes (429).",
+      "- Stripe engineering blog: Scaling your API with rate limiters.",
+      "- Bucket4j documentation.",
+      "- Red Hat 3scale API Management documentation: Rate limits."
+    ] }
+  ],
+  "quiz": {
+    "question": "A hospital's 200 patients share one public IP address. What goes wrong with a limit of 10 requests per second per IP?",
+    "answers": [
+      "Nothing, each patient gets 10 per second",
+      "The patients together share 10 per second and get 429 errors",
+      "The limit doesn't apply to hospitals"
+    ],
+    "correct": 2,
+    "explanation": "All of them look like one client. Limit per user or API key where possible, and use IP limits only as a coarse safety net."
+  }
+}

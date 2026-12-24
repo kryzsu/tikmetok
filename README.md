@@ -89,6 +89,9 @@ csak `teacher` szereppel érhető el.
 Egy lecke egy JSON-objektum. Az oktatói oldalon szerkeszthető; a szerver menti
 és ellenőrzi.
 
+Részletes útmutató a leckeíráshoz (jelenet, elrendezés, kártyák, kvíz, közzététel):
+[docs/lesson-guide.md](docs/lesson-guide.md).
+
 ```jsonc
 {
   "title": "Idempotency: asking twice is fine",

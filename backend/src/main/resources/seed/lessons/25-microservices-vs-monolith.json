@@ -1,0 +1,86 @@
+{
+  "title": "Microservices or a modular monolith?",
+  "scene": {
+    "nodes": [
+      { "id": "phone", "name": "Patient", "icon": "phone", "x": 50, "y": 8 },
+      { "id": "mono", "name": "Booking app", "icon": "server", "x": 50, "y": 40, "value": "booking · patients · billing" },
+      { "id": "db", "name": "Database", "icon": "database", "x": 50, "y": 76 },
+      { "id": "patients", "name": "Patients service", "icon": "server", "x": 18, "y": 40, "state": "hidden" },
+      { "id": "billing", "name": "Billing service", "icon": "server", "x": 82, "y": 40, "state": "hidden" },
+      { "id": "pdb", "name": "Patients DB", "icon": "database", "x": 18, "y": 76, "state": "hidden" },
+      { "id": "bdb", "name": "Billing DB", "icon": "database", "x": 82, "y": 76, "state": "hidden" }
+    ],
+    "links": [["phone", "mono"], ["mono", "db"], ["mono", "patients"], ["mono", "billing"], ["patients", "pdb"], ["billing", "bdb"]],
+    "steps": [
+      { "seconds": 7, "caption": "The practice's booking app is one program: booking, patient records and billing, with one database. One build, one deploy." },
+      { "seconds": 7, "caption": "Inside, the code is split into modules with clear borders. A booking calls the billing module as a plain method call: fast, and it can't get lost.",
+        "messages": [{ "from": "phone", "to": "mono", "text": "book Tue 10:00" }],
+        "value": { "mono": "booking → billing (call)" } },
+      { "seconds": 8, "caption": "The practice grows into a chain of 40 clinics. Three teams now change the same program, and every release needs all of them to agree.",
+        "state": { "mono": "warn" }, "value": { "mono": "3 teams, 1 release" } },
+      { "seconds": 8, "caption": "They split it: patients and billing become separate services, each with its own database. Each team releases on its own schedule.",
+        "state": { "mono": "ok", "patients": "ok", "billing": "ok", "pdb": "ok", "bdb": "ok" },
+        "value": { "mono": "booking service" } },
+      { "seconds": 7, "caption": "The price: the method call is now a network call. It can be slow, fail, or arrive twice.",
+        "messages": [{ "from": "mono", "to": "billing", "text": "charge €40", "lost": true }],
+        "state": { "billing": "warn" } },
+      { "seconds": 8, "caption": "A booking and its invoice now live in two databases, so one transaction can't cover both. You need sagas, retries and idempotency.",
+        "state": { "billing": "ok", "db": "highlight", "bdb": "highlight" } },
+      { "seconds": 8, "caption": "You also need more operations work: tracing across services, versioned APIs, and many pipelines.",
+        "state": { "db": "ok", "bdb": "ok" } },
+      { "seconds": 8, "caption": "The rule of thumb: start with a well-structured monolith. Split out a service when a team or a scaling need clearly asks for it." }
+    ]
+  },
+  "cards": [
+    { "type": "summary", "text": [
+      "**Modular monolith:** one deployable unit with clear internal modules. Simple to build, test, deploy and debug.",
+      "",
+      "**Microservices:** many small services, each owned by one team, with its own data and release cycle.",
+      "",
+      "Microservices solve an **organisation and scaling problem**, and they turn method calls into network calls."
+    ] },
+    { "type": "explanation", "text": [
+      "**What you gain with microservices**",
+      "",
+      "- Teams release independently.",
+      "- Each service scales on its own (billing doesn't need 10 copies just because booking does).",
+      "- A crash in one service doesn't stop the others, if calls are made with timeouts and fallbacks.",
+      "- Each service may use the technology that fits it.",
+      "",
+      "**What you pay**",
+      "",
+      "- Every call can fail: timeouts, retries, idempotency, circuit breakers.",
+      "- No shared transaction: sagas and eventual consistency.",
+      "- Harder debugging: distributed tracing, central logs.",
+      "- More infrastructure: one pipeline, one deployment and monitoring per service.",
+      "",
+      "**Warning sign: the distributed monolith.** Services that must be released together, or that share one database, have the costs of both and the benefits of neither.",
+      "",
+      "**Good borders** follow the business (bounded contexts): booking, patients, billing. Not technical layers such as \"database service\" or \"validation service\"."
+    ] },
+    { "type": "term", "text": [
+      "**Monolith:** an application built and deployed as one unit.",
+      "",
+      "**Microservice:** a small service with its own data, deployed independently.",
+      "",
+      "**Bounded context:** a part of the business with its own model and words, a natural border for a service.",
+      "",
+      "**Distributed monolith:** services that can't change or be released independently."
+    ] },
+    { "type": "source", "text": [
+      "- Martin Fowler: MonolithFirst; Microservice Trade-Offs.",
+      "- Sam Newman: Building Microservices, 2nd ed. (O'Reilly, 2021).",
+      "- Eric Evans: Domain-Driven Design (bounded contexts)."
+    ] }
+  ],
+  "quiz": {
+    "question": "Two services share one database table and must always be released together. What do you have?",
+    "answers": [
+      "A distributed monolith",
+      "Well-designed microservices",
+      "A modular monolith"
+    ],
+    "correct": 1,
+    "explanation": "They pay for network calls and separate deployments, but still can't change independently: the costs of both styles with the benefits of neither."
+  }
+}
