@@ -3,9 +3,9 @@
   "title": "Distributed Applications",
   "quizEvery": 3,
   "chapters": [
-    { "title": "Why distribute?", "lessons": ["01-why-distribute"] },
+    { "title": "Why distribute?", "lessons": ["01-why-distribute", "07-load-balancer"] },
     { "title": "Failures on the network", "lessons": ["02-lost-response", "03-idempotency"] },
-    { "title": "Data on several machines", "lessons": ["04-cap"] },
+    { "title": "Data on several machines", "lessons": ["04-cap", "06-lost-update"] },
     { "title": "Transactions", "lessons": ["05-saga"] }
   ]
 }

@@ -1,0 +1,82 @@
+{
+  "title": "Lost update: two writers, one survives",
+  "scene": {
+    "nodes": [
+      { "id": "anna", "name": "Anna's order", "icon": "server", "x": 20, "y": 10 },
+      { "id": "ben", "name": "Ben's order", "icon": "server", "x": 80, "y": 10 },
+      { "id": "db", "name": "Stock", "icon": "database", "x": 50, "y": 72, "value": "stock: 5" }
+    ],
+    "links": [["anna", "db"], ["ben", "db"]],
+    "steps": [
+      { "seconds": 5, "caption": "Two orders arrive at the same time. Anna buys 1 item, Ben buys 2." },
+      { "seconds": 5, "caption": "Both read the stock first. Both see 5.",
+        "messages": [{ "from": "db", "to": "anna", "text": "5" }, { "from": "db", "to": "ben", "text": "5" }],
+        "value": { "anna": "saw 5", "ben": "saw 5" } },
+      { "seconds": 5, "caption": "Each calculates the new value in its own memory: 5 − 1 = 4 and 5 − 2 = 3.",
+        "value": { "anna": "will write 4", "ben": "will write 3" } },
+      { "seconds": 5, "caption": "Anna writes first. The stock is 4.",
+        "messages": [{ "from": "anna", "to": "db", "text": "set 4" }], "value": { "db": "stock: 4" } },
+      { "seconds": 5, "caption": "Ben writes 3 over it. He never saw Anna's change.",
+        "messages": [{ "from": "ben", "to": "db", "text": "set 3" }], "value": { "db": "stock: 3" }, "state": { "db": "warn" } },
+      { "seconds": 6, "caption": "Three items sold, but the stock only went down by two. Anna's update is lost, and no error was shown anywhere.",
+        "state": { "anna": "warn", "db": "down" } },
+      { "seconds": 6, "caption": "The fix: send the change, not the result. The database does the subtraction, one write at a time.",
+        "messages": [{ "from": "anna", "to": "db", "text": "−1" }, { "from": "ben", "to": "db", "text": "−2" }],
+        "value": { "anna": "", "ben": "", "db": "stock: 2" }, "state": { "anna": "ok", "db": "highlight" } },
+      { "seconds": 6, "caption": "Or write only if the value hasn't changed since you read it. If it has, read again and retry.",
+        "messages": [{ "from": "ben", "to": "db", "text": "set 3 if still v1" }, { "from": "db", "to": "ben", "text": "changed, retry" }],
+        "state": { "ben": "warn", "db": "ok" } }
+    ]
+  },
+  "cards": [
+    { "type": "summary", "text": [
+      "A **lost update** happens when two clients read the same value, both change it, and the second write silently overwrites the first.",
+      "",
+      "The cause is the **read → modify → write** pattern without protection."
+    ] },
+    { "type": "explanation", "text": [
+      "Three common fixes:",
+      "",
+      "- **Atomic update:** let the database calculate. `SET stock = stock - 2` never loses a change.",
+      "- **Optimistic locking:** store a version number. Write only `WHERE version = 7`; if 0 rows change, someone was faster, so read again and retry.",
+      "- **Pessimistic locking:** `SELECT … FOR UPDATE` locks the row until the transaction ends. Safe, but others wait.",
+      "",
+      "Over HTTP, optimistic locking is done with `ETag` and `If-Match`: the server answers `412 Precondition Failed` if the resource changed.",
+      "",
+      "With replicas in several places it gets harder: two copies can accept conflicting writes during a partition, so they need a merge rule, such as last write wins, which loses updates on purpose."
+    ] },
+    { "type": "code", "title": "SQL", "text": [
+      "-- Wrong: read, calculate in the app, write back",
+      "SELECT stock FROM product WHERE id = 9;   -- 5",
+      "UPDATE product SET stock = 3 WHERE id = 9;",
+      "",
+      "-- Atomic update",
+      "UPDATE product SET stock = stock - 2",
+      "WHERE id = 9 AND stock >= 2;",
+      "",
+      "-- Optimistic locking",
+      "UPDATE product SET stock = 3, version = 8",
+      "WHERE id = 9 AND version = 7;",
+      "-- 0 rows updated: someone changed it, retry"
+    ] },
+    { "type": "term", "text": [
+      "**Lost update:** a concurrency anomaly where one transaction's write is overwritten by another that started from the same old value.",
+      "",
+      "**Compare-and-set (CAS):** write a new value only if the current value is still the one you expect."
+    ] },
+    { "type": "source", "text": [
+      "- Martin Kleppmann: Designing Data-Intensive Applications, chapter 7 (Preventing Lost Updates), O'Reilly, 2017.",
+      "- RFC 9110, HTTP Semantics: conditional requests, If-Match."
+    ] }
+  ],
+  "quiz": {
+    "question": "Two requests run SELECT stock (both get 5), then each runs UPDATE … SET stock = 5 − n. Which change fixes this?",
+    "answers": [
+      "Run the two requests on faster servers",
+      "UPDATE product SET stock = stock − n",
+      "Read the stock twice before writing"
+    ],
+    "correct": 2,
+    "explanation": "The database applies each subtraction to the current value, so no change is overwritten. Faster servers only make the race rarer."
+  }
+}

@@ -43,7 +43,7 @@ class LessonValidatorTest {
 
     @Test
     void everySeedLessonIsValid() throws Exception {
-        for (String slug : new String[] {"01-why-distribute", "02-lost-response", "03-idempotency", "04-cap", "05-saga"})
+        for (String slug : new String[] {"01-why-distribute", "02-lost-response", "03-idempotency", "04-cap", "05-saga", "06-lost-update", "07-load-balancer"})
             try (var in = getClass().getResourceAsStream("/seed/lessons/" + slug + ".json")) {
                 assertThat(LessonValidator.forPublishing(json.readTree(in), false)).as(slug).isEmpty();
             }
