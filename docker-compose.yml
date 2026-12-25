@@ -26,7 +26,7 @@ services:
       KC_BOOTSTRAP_ADMIN_PASSWORD: admin
       # Tokens name the address the browser uses, also when the app fetches keys inside Docker
       KC_HOSTNAME: http://${PUBLIC_HOST:-localhost}:8081
-      PUBLIC_HOST: ${PUBLIC_HOST:-localhost}   # also used in the realm file's redirect URIs
+      APP_URL: http://${PUBLIC_HOST:-localhost}:8080   # the realm file's redirect URIs
       KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
     ports: ["8081:8080"]
     volumes: ["./keycloak:/opt/keycloak/data/import:ro"]

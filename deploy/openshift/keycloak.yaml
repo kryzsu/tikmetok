@@ -1,0 +1,75 @@
+# Keycloak in production mode; users and settings live in Postgres.
+# The realm (keycloak/tikmetok-realm.json, as ConfigMap "realm") is imported only if it doesn't exist yet.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: keycloak
+  labels: {app: tikmetok, app.kubernetes.io/component: auth, app.kubernetes.io/part-of: tikmetok}
+spec:
+  replicas: 1
+  selector: {matchLabels: {name: keycloak}}
+  template:
+    metadata: {labels: {name: keycloak, app: tikmetok}}
+    spec:
+      containers:
+        - name: keycloak
+          image: quay.io/keycloak/keycloak:26.8
+          args: [start, --import-realm]
+          ports:
+            - {name: http, containerPort: 8080}
+            - {name: management, containerPort: 9000}
+          env:
+            - {name: KC_DB, value: postgres}
+            - {name: KC_DB_URL, value: "jdbc:postgresql://db:5432/keycloak"}
+            - {name: KC_DB_USERNAME, value: tikmetok}
+            - name: KC_DB_PASSWORD
+              valueFrom: {secretKeyRef: {name: tikmetok, key: db-password}}
+            - {name: KC_BOOTSTRAP_ADMIN_USERNAME, value: admin}
+            - name: KC_BOOTSTRAP_ADMIN_PASSWORD
+              valueFrom: {secretKeyRef: {name: tikmetok, key: keycloak-admin-password}}
+            - name: KC_HOSTNAME             # https://keycloak-<project>.<apps domain>
+              valueFrom: {configMapKeyRef: {name: urls, key: auth-url}}
+            - {name: KC_HOSTNAME_BACKCHANNEL_DYNAMIC, value: "true"}
+            - {name: KC_HTTP_ENABLED, value: "true"}      # the route does HTTPS
+            - {name: KC_PROXY_HEADERS, value: xforwarded}
+            - {name: KC_HEALTH_ENABLED, value: "true"}
+            # Used by the realm file on its first import
+            - name: APP_URL
+              valueFrom: {configMapKeyRef: {name: urls, key: app-url}}
+            - name: TEACHER_PASSWORD
+              valueFrom: {secretKeyRef: {name: tikmetok, key: teacher-password}}
+            - name: STUDENT_PASSWORD
+              valueFrom: {secretKeyRef: {name: tikmetok, key: student-password}}
+          startupProbe:
+            httpGet: {path: /health/started, port: management}
+            periodSeconds: 5
+            failureThreshold: 60           # up to 5 minutes for the first start
+          readinessProbe:
+            httpGet: {path: /health/ready, port: management}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /health/live, port: management}
+            periodSeconds: 20
+          resources:
+            requests: {cpu: 100m, memory: 512Mi}
+            limits: {memory: 1Gi}
+          volumeMounts:
+            - {name: realm, mountPath: /opt/keycloak/data/import, readOnly: true}
+      volumes:
+        - name: realm
+          configMap: {name: realm}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: keycloak, labels: {app: tikmetok}}
+spec:
+  selector: {name: keycloak}
+  ports: [{name: http, port: 8080}]
+---
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata: {name: keycloak, labels: {app: tikmetok, tikmetok/part: route}}
+spec:
+  to: {kind: Service, name: keycloak}
+  port: {targetPort: http}
+  tls: {termination: edge, insecureEdgeTerminationPolicy: Redirect}

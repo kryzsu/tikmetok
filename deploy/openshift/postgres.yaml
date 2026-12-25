@@ -1,0 +1,64 @@
+# Postgres for the app and for Keycloak (two databases in one server).
+# The sclorg image runs under OpenShift's random user ID.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: db, labels: {app: tikmetok}}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: 2Gi}}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: db-start, labels: {app: tikmetok}}
+data:
+  10-keycloak-db.sh: |
+    # Runs at each start, once the server is up: makes sure Keycloak has its own database.
+    psql -v ON_ERROR_STOP=1 -tc "select 1 from pg_database where datname = 'keycloak'" | grep -q 1 \
+      || psql -v ON_ERROR_STOP=1 -c "create database keycloak owner \"$POSTGRESQL_USER\";"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: db
+  labels: {app: tikmetok, app.kubernetes.io/component: database, app.kubernetes.io/part-of: tikmetok}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}          # one writer on the volume at a time
+  selector: {matchLabels: {name: db}}
+  template:
+    metadata: {labels: {name: db, app: tikmetok}}
+    spec:
+      containers:
+        - name: postgres
+          image: quay.io/sclorg/postgresql-16-c9s
+          ports: [{containerPort: 5432}]
+          env:
+            - {name: POSTGRESQL_DATABASE, value: tikmetok}
+            - {name: POSTGRESQL_USER, value: tikmetok}
+            - name: POSTGRESQL_PASSWORD
+              valueFrom: {secretKeyRef: {name: tikmetok, key: db-password}}
+          readinessProbe:
+            exec: {command: [pg_isready, -q]}
+            periodSeconds: 5
+          livenessProbe:
+            exec: {command: [pg_isready, -q]}
+            initialDelaySeconds: 30
+            periodSeconds: 20
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {memory: 512Mi}
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/pgsql/data}
+            - {name: start, mountPath: /opt/app-root/src/postgresql-start}
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: db}
+        - name: start
+          configMap: {name: db-start}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: db, labels: {app: tikmetok}}
+spec:
+  selector: {name: db}
+  ports: [{port: 5432}]

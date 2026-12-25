@@ -1,0 +1,85 @@
+# The Tikmetok app: built in the cluster from backend/Dockerfile (binary build, see deploy.sh).
+apiVersion: image.openshift.io/v1
+kind: ImageStream
+metadata: {name: tikmetok, labels: {app: tikmetok}}
+spec:
+  lookupPolicy: {local: true}            # lets the Deployment say just "tikmetok:latest"
+---
+apiVersion: build.openshift.io/v1
+kind: BuildConfig
+metadata: {name: tikmetok, labels: {app: tikmetok}}
+spec:
+  source: {type: Binary}
+  strategy: {type: Docker, dockerStrategy: {dockerfilePath: Dockerfile}}
+  output: {to: {kind: ImageStreamTag, name: "tikmetok:latest"}}
+  resources: {limits: {memory: 2Gi}}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: media, labels: {app: tikmetok}}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: 5Gi}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tikmetok
+  labels: {app: tikmetok, app.kubernetes.io/component: app, app.kubernetes.io/part-of: tikmetok}
+  annotations:
+    # Rolls out again whenever a new build lands in the image stream
+    image.openshift.io/triggers: '[{"from":{"kind":"ImageStreamTag","name":"tikmetok:latest"},"fieldPath":"spec.template.spec.containers[?(@.name==\"app\")].image"}]'
+spec:
+  replicas: 1
+  strategy: {type: Recreate}             # the media volume is ReadWriteOnce
+  selector: {matchLabels: {name: tikmetok}}
+  template:
+    metadata: {labels: {name: tikmetok, app: tikmetok}}
+    spec:
+      containers:
+        - name: app
+          image: tikmetok:latest
+          ports: [{name: http, containerPort: 8080}]
+          env:
+            - {name: SPRING_DATASOURCE_URL, value: "jdbc:postgresql://db:5432/tikmetok"}
+            - name: SPRING_DATASOURCE_PASSWORD
+              valueFrom: {secretKeyRef: {name: tikmetok, key: db-password}}
+            - name: AUTH_URL
+              valueFrom: {configMapKeyRef: {name: urls, key: auth-url}}
+            - {name: TIKMETOK_AUTH_URL, value: "$(AUTH_URL)/realms/tikmetok"}
+            - {name: SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWK_SET_URI, value: "http://keycloak:8080/realms/tikmetok/protocol/openid-connect/certs"}
+            - {name: TIKMETOK_MEDIA_DIR, value: /data/media}
+            - {name: JAVA_TOOL_OPTIONS, value: "-XX:MaxRAMPercentage=60"}
+          startupProbe:
+            httpGet: {path: /actuator/health, port: http}
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: {path: /actuator/health, port: http}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /actuator/health, port: http}
+            periodSeconds: 20
+          resources:
+            requests: {cpu: 100m, memory: 384Mi}
+            limits: {memory: 1Gi}
+          volumeMounts:
+            - {name: media, mountPath: /data/media}
+      volumes:
+        - name: media
+          persistentVolumeClaim: {claimName: media}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: tikmetok, labels: {app: tikmetok}}
+spec:
+  selector: {name: tikmetok}
+  ports: [{name: http, port: 8080}]
+---
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata: {name: tikmetok, labels: {app: tikmetok, tikmetok/part: route}}
+spec:
+  to: {kind: Service, name: tikmetok}
+  port: {targetPort: http}
+  tls: {termination: edge, insecureEdgeTerminationPolicy: Redirect}

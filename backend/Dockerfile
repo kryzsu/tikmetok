@@ -1,4 +1,6 @@
-FROM maven:3.9-eclipse-temurin-21 AS build
+# The jar is the same on every CPU, so it's built natively even when the image is for another one
+# (docker buildx build --platform linux/amd64 ...).
+FROM --platform=$BUILDPLATFORM maven:3.9-eclipse-temurin-21 AS build
 WORKDIR /src
 COPY pom.xml .
 RUN mvn -q dependency:go-offline

@@ -3,6 +3,7 @@
   "enabled": true,
   "displayName": "Tikmetok",
   "registrationAllowed": true,
+  "bruteForceProtected": true,
   "loginWithEmailAllowed": true,
   "sslRequired": "external",
   "accessTokenLifespan": 300,
@@ -72,14 +73,14 @@
       "directAccessGrantsEnabled": true,
       "redirectUris": [
         "http://localhost:8080/*",
-        "http://${PUBLIC_HOST:localhost}:8080/*"
+        "${APP_URL:http://localhost:8080}/*"
       ],
       "webOrigins": [
         "+"
       ],
       "attributes": {
         "pkce.code.challenge.method": "S256",
-        "post.logout.redirect.uris": "http://localhost:8080/*##http://${PUBLIC_HOST:localhost}:8080/*"
+        "post.logout.redirect.uris": "http://localhost:8080/*##${APP_URL:http://localhost:8080}/*"
       },
       "protocolMappers": [
         {
@@ -110,7 +111,7 @@
       "credentials": [
         {
           "type": "password",
-          "value": "teacher",
+          "value": "${TEACHER_PASSWORD:teacher}",
           "temporary": false
         }
       ],
@@ -135,7 +136,7 @@
       "credentials": [
         {
           "type": "password",
-          "value": "student",
+          "value": "${STUDENT_PASSWORD:student}",
           "temporary": false
         }
       ],

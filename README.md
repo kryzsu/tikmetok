@@ -184,6 +184,12 @@ cd backend && mvn -q test -Dtest=LessonValidatorTest   # every lesson in course.
 python3 tools/check-lessons.py                         # layout: positions, overlapping labels
 ```
 
+## Running on a server or NAS
+
+For an internet-facing install behind HTTPS (production-mode Keycloak, passwords from `.env`),
+see [deploy/nas/README.md](deploy/nas/README.md).
+For OpenShift (also the free Developer Sandbox), see [deploy/openshift/README.md](deploy/openshift/README.md).
+
 ## Privacy
 
 Students register themselves on the Keycloak sign-in page ("Register") and must enter their
